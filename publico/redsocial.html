@@ -188,7 +188,7 @@ button.menu-yo { width: 100%; text-align: left; }
 
 /* ── Portada Wayshop: solo para quien no inició sesión, arriba del feed de inicio ── */
 .ws-portada { display: block; width: 100%; container-type: inline-size; text-align: left; margin-bottom: 16px; }
-@media (max-width: 640px) { .ws-portada { width: auto; margin-inline: 16px; } }
+@media (max-width: 640px) { .ws-portada { width: calc(100% - 32px); margin-inline: 16px; } }
 .ws-portada:focus-visible { outline: 3px solid var(--azul); outline-offset: 2px; }
 .ws-portada__marco { --u: min(0.1cqw, 1.2px); position: relative; display: block; width: 100%; height: calc(250 * var(--u)); overflow: hidden; background: #22A54A; border-radius: var(--radio); font-family: 'DM Sans', sans-serif; }
 .ws-portada__mapa { position: absolute; top: 0; right: 0; display: block; width: calc(100% - 620 * var(--u)); max-width: none; height: 100%; clip-path: polygon(calc(60 * var(--u)) 0, 100% 0, 100% 100%, 0 100%); }
