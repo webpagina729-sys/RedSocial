@@ -20,7 +20,7 @@ COSTO_RETIRO = "1000"
 COSTO_DOMICILIO = "12000"
 DENUNCIAS_PARA_OCULTAR = "5"
 # Otros dominios que pueden usar la API, separados por coma. Los de revendeways.shop ya están.
-ORIGENES = ""
+ORIGENES = "https://wayshop.revendeways.shop"
 
 # SECRETOS: nunca van en este archivo. Se cargan así:
 #   npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_KEY   (JSON completo de la cuenta de servicio)
