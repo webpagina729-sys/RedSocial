@@ -1,0 +1,40 @@
+name = "redsocialworker"  # https://redsocialworker.tuweb.workers.dev
+main = "src/index.js"
+compatibility_date = "2026-06-01"
+# Permite llamar a los otros Workers tuyos sin el error 1042.
+compatibility_flags = ["global_fetch_strictly_public"]
+
+[assets]
+directory = "./publico"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/fotos/*"]
+
+# Fotos de publicaciones y perfiles. Crear antes:  npx wrangler r2 bucket create red-social-fotos
+[[r2_buckets]]
+binding = "FOTOS"
+bucket_name = "red-social-fotos"
+
+[vars]
+FIREBASE_PROJECT_ID = "revende-weys"
+COSTO_RETIRO = "1000"
+COSTO_DOMICILIO = "12000"
+DENUNCIAS_PARA_OCULTAR = "5"
+# Otros dominios que pueden usar la API, separados por coma. Los de revendeways.shop ya están.
+ORIGENES = ""
+
+# SECRETOS: nunca van en este archivo. Se cargan así:
+#   npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_KEY   (JSON completo de la cuenta de servicio)
+#   npx wrangler secret put PANEL_ADMIN_KEY                (clave para moderacion.html)
+#   npx wrangler secret put CLAVE_RED_SOCIAL               (la misma en workerwebcliente)
+#   npx wrangler secret put CLAVE_PRECIOS                  (recién cuando cierres /api/products)
+
+# OPCIONAL: conexión directa entre Workers, más rápida. El nombre es el de cada Worker en Cloudflare.
+# [[services]]
+# binding = "SERVICIO_PRECIOS"
+# service = "preciosmayoristasrevendedores"
+# [[services]]
+# binding = "SERVICIO_PEDIDOS"
+# service = "workerwebcliente"
+# [[services]]
+# binding = "SERVICIO_LEGALES"
+# service = "legales"
