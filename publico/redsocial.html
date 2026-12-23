@@ -22,7 +22,7 @@
 }
 * { box-sizing: border-box; margin: 0; }
 html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
-body { font: 15px/1.5 'DM Sans', system-ui, sans-serif; color: var(--texto); background: var(--fondo); min-height: 100dvh; }
+body { font: 15px/1.5 'DM Sans', system-ui, sans-serif; color: var(--texto); background: var(--fondo); min-height: 100dvh; display: flex; flex-direction: column; }
 img { max-width: 100%; display: block; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; }
@@ -88,15 +88,16 @@ dialog.hoja[open] { display: flex; flex-direction: column; animation: subir .32s
 .marca { font-weight: 800; font-size: 18px; letter-spacing: -.02em; color: var(--azul); text-decoration: none; white-space: nowrap; }
 .buscador { flex: 1; max-width: 460px; position: relative; } .buscador input { width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid transparent; background: var(--gris); padding: 0 16px 0 42px; font-size: 16px; }
 .buscador input:focus { outline: 0; background: var(--sup); border-color: var(--azul); } .buscador .ico { position: absolute; left: 13px; top: 10px; color: var(--texto2); pointer-events: none; }
-.marco { max-width: none; margin: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 16px 0 calc(40px + env(safe-area-inset-bottom)); }
-.lateral { display: none; }
+.marco { max-width: none; margin: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 16px 0 calc(40px + env(safe-area-inset-bottom)); flex: 1; }
+.lateral { display: block; }
 main { min-width: 0; } main:focus { outline: 0; }
 .banner-vender { background: var(--degrade); color: #fff; text-align: center; padding: 28px 16px calc(28px + env(safe-area-inset-bottom)); }
 .banner-vender h2 { font-size: 19px; font-weight: 800; margin: 0 0 6px; }
 .banner-vender p { font-size: 14.5px; opacity: .95; max-width: 560px; margin: 0 auto; }
+@media (orientation: landscape) { .banner-vender .bv-salto { display: none; } }
 @media (min-width: 1000px) {
   .marco { max-width: none; grid-template-columns: minmax(0, 600px) minmax(0, 1fr); padding: 22px 16px 40px; }
-  .lateral { display: block; } .lateral > div { position: sticky; top: calc(var(--barra) + 22px); }
+  .lateral > div { position: sticky; top: calc(var(--barra) + 22px); }
 }
 /* Menú: tres líneas arriba que abren un panel lateral */
 .abrir-menu { color: var(--texto); margin-left: -8px; }
@@ -184,6 +185,19 @@ a:has(> .avatar) { text-decoration: none; }
 button.menu-yo { width: 100%; text-align: left; }
 .nota-zona { margin: -4px 16px 12px; } @media (min-width: 641px) { .nota-zona { margin-inline: 2px; } }
 @media (max-width: 400px) { .filtros button { padding: 0 10px; font-size: 13px; } .filtros { gap: 6px; } }
+
+/* ── Portada Wayshop: solo para quien no inició sesión, arriba del feed de inicio ── */
+.ws-portada { display: block; width: 100%; container-type: inline-size; text-align: left; margin-bottom: 16px; }
+.ws-portada:focus-visible { outline: 3px solid var(--azul); outline-offset: 2px; }
+.ws-portada__marco { --u: min(0.1cqw, 1.2px); position: relative; display: block; width: 100%; height: calc(250 * var(--u)); overflow: hidden; background: #22A54A; border-radius: var(--radio); font-family: 'DM Sans', sans-serif; }
+.ws-portada__mapa { position: absolute; top: 0; right: 0; display: block; width: calc(100% - 620 * var(--u)); max-width: none; height: 100%; clip-path: polygon(calc(60 * var(--u)) 0, 100% 0, 100% 100%, 0 100%); }
+.ws-portada__texto { position: absolute; top: 0; left: calc(32 * var(--u)); height: 100%; display: flex; flex-direction: column; justify-content: center; }
+.ws-portada__titulo, .ws-portada__subtitulo { margin: 0; padding: 0; color: #fff; white-space: nowrap; text-align: left; }
+.ws-portada__titulo { font-size: calc(62 * var(--u)); line-height: 1; letter-spacing: -0.035em; font-weight: 800; }
+.ws-portada__subtitulo { margin-top: calc(16 * var(--u)); font-size: calc(27 * var(--u)); line-height: 1.25; letter-spacing: 0; font-weight: 700; }
+.ws-portada__extra1, .ws-portada__extra2 { display: none; }
+@container (min-width: 1600px) { .ws-portada__extra1 { display: inline; } }
+@container (min-width: 2100px) { .ws-portada__extra2 { display: inline; } }
 </style>
 </head>
 <body>
@@ -199,7 +213,7 @@ button.menu-yo { width: 100%; text-align: left; }
   <main id="vista" tabindex="-1"><div class="cargando"></div><div class="cargando"></div></main>
   <aside class="lateral"><div id="lateral"></div></aside>
 </div>
-<footer class="banner-vender"><h2>Wayshop, la red social de Revende Ways</h2><p>Descubrí vendedores cerca tuyo, mirá lo que ofrecen y comprá directo — todo en un solo lugar.</p></footer>
+<footer class="banner-vender"><h2>Wayshop, la red social de Revende Ways</h2><p>Descubrí emprendedores cerca tuyo, mirá lo que ofrecen<br class="bv-salto"> y comprá directo — todo en un solo lugar.</p></footer>
 </template>
 <template id="pag-registro">
 <main class="hoja-registro" id="app">
@@ -551,6 +565,49 @@ if (window.RED_PAGINA === 'red') {
   const irARegistro = modo => { location.href = `?pagina=registro&modo=${modo}&volver=${q(destino || location.hash || '#/')}`; };
   // "Iniciar sesión" y, debajo, "Crear tu cuenta"
   const accesos = () => '<button class="btn azul ancho" type="button" data-acceso="entrar">Iniciar sesión</button><button class="btn borde ancho" type="button" data-acceso="alta">Crear tu cuenta</button>';
+  // Portada de inicio para quien no tiene sesión: invita a registrarse. Usa
+  // data-acceso="alta", el mismo mecanismo que "Crear tu cuenta" más arriba,
+  // para ir al alta real (irARegistro) en vez de a una ruta inexistente.
+  const portadaWayshop = () => `<button type="button" class="ws-portada" data-acceso="alta" aria-label="Tu ciudad vende. Vos elegís. Registrate y encontrá productos publicados por emprendedores de tu misma ciudad.">
+  <div class="ws-portada__marco">
+  <svg class="ws-portada__mapa" viewBox="0 0 2000 250" preserveAspectRatio="xMaxYMid slice" aria-hidden="true" focusable="false">
+    <defs>
+      <pattern id="ws-manzanas" width="170" height="142" patternUnits="userSpaceOnUse" patternTransform="rotate(-14)">
+        <rect x="5" y="5" width="71" height="57" rx="6" fill="#1B7F3B"/>
+        <rect x="87" y="5" width="78" height="57" rx="6" fill="#1B7F3B"/>
+        <rect x="5" y="73" width="44" height="64" rx="6" fill="#1B7F3B"/>
+        <rect x="60" y="73" width="105" height="64" rx="6" fill="#17703A"/>
+      </pattern>
+    </defs>
+    <rect width="2000" height="250" fill="url(#ws-manzanas)"/>
+    <path d="M1690 -20C1730 50 1690 110 1730 150S1770 220 1765 270" fill="none" stroke="#22A54A" stroke-width="40"/>
+    <path d="M1690 -20C1730 50 1690 110 1730 150S1770 220 1765 270" fill="none" stroke="#0066FF" stroke-width="24"/>
+    <g fill="#FFFFFF" fill-rule="evenodd">
+      <path transform="translate(1950 112)" d="M0 0C-8 -14 -24 -26 -24 -44A24 24 0 1 1 24 -44C24 -26 8 -14 0 0ZM-9 -44A9 9 0 1 0 9 -44A9 9 0 1 0 -9 -44Z"/>
+      <path transform="translate(1948 226)" d="M0 0C-8 -14 -24 -26 -24 -44A24 24 0 1 1 24 -44C24 -26 8 -14 0 0ZM-9 -44A9 9 0 1 0 9 -44A9 9 0 1 0 -9 -44Z"/>
+      <g class="ws-portada__extra1">
+      <path transform="translate(1600 110)" d="M0 0C-8 -14 -24 -26 -24 -44A24 24 0 1 1 24 -44C24 -26 8 -14 0 0ZM-9 -44A9 9 0 1 0 9 -44A9 9 0 1 0 -9 -44Z"/>
+      <path transform="translate(1490 214)" d="M0 0C-8 -14 -24 -26 -24 -44A24 24 0 1 1 24 -44C24 -26 8 -14 0 0ZM-9 -44A9 9 0 1 0 9 -44A9 9 0 1 0 -9 -44Z"/>
+      <path transform="translate(1400 110)" d="M0 0C-8 -14 -24 -26 -24 -44A24 24 0 1 1 24 -44C24 -26 8 -14 0 0ZM-9 -44A9 9 0 1 0 9 -44A9 9 0 1 0 -9 -44Z"/>
+      </g>
+      <g class="ws-portada__extra2">
+      <path transform="translate(1240 204)" d="M0 0C-8 -14 -24 -26 -24 -44A24 24 0 1 1 24 -44C24 -26 8 -14 0 0ZM-9 -44A9 9 0 1 0 9 -44A9 9 0 1 0 -9 -44Z"/>
+      <path transform="translate(1120 106)" d="M0 0C-8 -14 -24 -26 -24 -44A24 24 0 1 1 24 -44C24 -26 8 -14 0 0ZM-9 -44A9 9 0 1 0 9 -44A9 9 0 1 0 -9 -44Z"/>
+      <path transform="translate(970 210)" d="M0 0C-8 -14 -24 -26 -24 -44A24 24 0 1 1 24 -44C24 -26 8 -14 0 0ZM-9 -44A9 9 0 1 0 9 -44A9 9 0 1 0 -9 -44Z"/>
+      </g>
+    </g>
+    <g transform="translate(1842 232) scale(3)">
+      <path d="M0 0C-8 -14 -24 -26 -24 -44A24 24 0 1 1 24 -44C24 -26 8 -14 0 0Z" fill="#FFFFFF"/>
+      <path d="M-11 -49H11L13 -32H-13Z" fill="#0066FF"/>
+      <path d="M-5.5 -46V-51A5.5 5.5 0 0 1 5.5 -51V-46" fill="none" stroke="#111111" stroke-width="2.4" stroke-linecap="round"/>
+    </g>
+  </svg>
+  <div class="ws-portada__texto">
+    <span class="ws-portada__titulo">Tu ciudad vende.<br>Vos elegís.</span>
+    <span class="ws-portada__subtitulo">Registrate y encontrá productos publicados<br>por emprendedores de tu misma ciudad.</span>
+  </div>
+  </div>
+  </button>`;
   async function pedirCuenta(para, antesDeIr, ir = '') {
     if (yo.cuenta) return true;
     destino = ir;
@@ -628,7 +685,7 @@ if (window.RED_PAGINA === 'red') {
   let vueltas = 0; try { vueltas = Number(localStorage.getItem('red_mi_ciudad')) || 0; } catch (_) {}
   const tocaAzar = () => { vueltas++; try { localStorage.setItem('red_mi_ciudad', vueltas); } catch (_) {} return vueltas % 2 === 0; };
   V.inicio = async () => {
-    vista.innerHTML = `<h1 class="sr">Inicio</h1>${yo.cuenta ? `<div class="caja"><button class="redactar" type="button" data-redactar>${avatar(yo.cuenta, 'mini')}<span>¿Qué estás buscando? Contalo acá</span></button></div>` : ''}
+    vista.innerHTML = `<h1 class="sr">Inicio</h1>${!yo.cuenta ? portadaWayshop() : ''}${yo.cuenta ? `<div class="caja"><button class="redactar" type="button" data-redactar>${avatar(yo.cuenta, 'mini')}<span>¿Qué estás buscando? Contalo acá</span></button></div>` : ''}
       <div class="filtros">${[['', 'Todo'], ['ciudad', 'Mi ciudad'], ['cercanos', 'Vendedor más cercano']].map(([k, n]) => `<button type="button" data-zona="${k}" aria-pressed="${filtro.zona === k}">${n}</button>`).join('')}</div>
       <p class="dato nota-zona" id="notaZona" hidden></p><div id="lista"></div>`;
     let turnoZ = 0;
@@ -921,7 +978,6 @@ if (window.RED_PAGINA === 'red') {
 
   // ═══════════ COLUMNA LATERAL Y RUTAS ═══════════
   async function lateral() {
-    if (innerWidth < 1000) return;
     if (!yo.cuenta) { $('#lateral').innerHTML = `<section class="caja"><h2>Entrá para ver más</h2><p class="sub" style="margin:4px 0 14px">Con tu cuenta podés buscar, ver perfiles y tiendas, y comprar.</p><div class="accesos">${accesos()}</div></section><section class="caja" style="margin-top:14px;border-color:var(--verde)"><h2>¿Todavía no tenés qué vender?</h2><p class="sub" style="margin:4px 0 14px">Registrate en Revende Ways y arrancá tu propio negocio independiente con nuestros productos.</p><a class="btn verde ancho" href="${esc(C.urlRevendeWays)}" target="_blank" rel="noopener">Quiero vender</a></section>`; return; }
     try { const { vendedores } = await api('GET', '/vendedores'); $('#lateral').innerHTML = `${vendedores.length ? `<section class="caja"><h2>${vendedores[0].mismaCiudad ? 'Vendedores cerca tuyo' : 'Vendedores'}</h2><div class="lista" style="margin-top:8px">${vendedores.slice(0, 5).map(filaVendedor).join('')}</div></section>` : ''}<p class="sub" style="padding:0 4px"><a href="${esc(C.urlTerminos)}" target="_blank" rel="noopener">Términos y privacidad</a> · <a href="${esc(C.urlRevendeWays)}" target="_blank" rel="noopener">Quiero vender</a></p>`; } catch (_) {}
   }
