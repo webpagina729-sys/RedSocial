@@ -1,0 +1,18 @@
+{
+  "name": "red-social-revende-ways",
+  "version": "1.0.0",
+  "description": "Red social y marketplace de vendedores de Revende Ways",
+  "scripts": {
+    "test": "node --test --test-reporter=spec pruebas/servidor.test.js",
+    "demo": "esbuild src/demo.js --bundle --minify --format=iife --target=es2021 --charset=utf8 --outfile=publico/demo.js",
+    "dev": "npm run demo && wrangler dev",
+    "deploy": "npm test && npm run demo && wrangler deploy",
+    "unico": "npm run demo && node herramientas/unificar.mjs && esbuild src/index.js --bundle --format=esm --target=es2022 --charset=utf8 --outfile=unico/redsocialworker.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "wrangler": "^4.174.0"
+  },
+  "type": "module",
+  "private": true
+}

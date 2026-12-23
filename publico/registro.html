@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Crear cuenta - Revende Ways</title>
+<meta name="description" content="Registrate para comprarles a vendedores de tu ciudad.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<main class="hoja-registro" id="app">
+  <a class="marca" href="redsocial.html">Revende Ways</a>
+  <div id="paso" aria-live="polite"><div class="cargando" style="margin-top:24px"></div></div>
+</main>
+<script src="config.js"></script>
+<script src="comun.js"></script>
+<script>
+(() => {
+  const { $, $$, esc, api, auth, campo, activarCiudad, leerForm, revisar, aviso, toast, guardado, C } = RED;
+  const paso = $('#paso');
+  const error = t => { const e = $('#error'); e.textContent = t; e.hidden = !t; if (t) e.scrollIntoView({ block: 'center' }); };
+  const G = '<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.500c3.500 0 6.600 1.200 9.100 3.600l6.800-6.800C35.800 2.400 30.300 0 24 0 14.600 0 6.500 5.400 2.600 13.200l7.900 6.200C12.400 13.700 17.700 9.500 24 9.500z"/><path fill="#4285F4" d="M46.500 24.500c0-1.600-.1-3.100-.4-4.500H24v9h12.700c-.6 3-2.300 5.500-4.800 7.200l7.700 6c4.500-4.200 6.900-10.300 6.900-17.700z"/><path fill="#FBBC05" d="M10.500 28.600a14.500 14.500 0 0 1 0-9.200l-7.900-6.200a24 24 0 0 0 0 21.600z"/><path fill="#34A853" d="M24 48c6.500 0 11.900-2.100 15.600-5.800l-7.700-6c-2.100 1.400-4.800 2.300-7.900 2.300-6.300 0-11.600-4.200-13.500-9.900l-7.900 6.200C6.500 42.600 14.600 48 24 48z"/></svg>';
+  const clave = (id, nombre, { auto = 'new-password', ob = true } = {}) => `<div class="campo"><label for="${id}">${nombre}${ob ? ' <span class="ob" aria-hidden="true">*</span>' : ''}</label><div class="con-ojo"><input id="${id}" name="${id}" type="password" autocomplete="${auto}" ${auto === 'new-password' ? 'minlength="8"' : ''} ${ob ? 'required' : ''}><button type="button" data-ojo>Mostrar</button></div></div>`;
+  const legales = `<label class="check"><input type="checkbox" name="terminos" required><span>Acepto los <a href="${esc(C.urlTerminos)}" target="_blank" rel="noopener">términos y condiciones</a> <span class="ob">*</span></span></label>
+    <label class="check"><input type="checkbox" name="privacidad" required><span>Acepto la <a href="${esc(C.urlTerminos)}" target="_blank" rel="noopener">política de privacidad</a> <span class="ob">*</span></span></label>
+    <label class="check"><input type="checkbox" name="edad" required><span>Soy mayor de 18 años, o un adulto responsable supervisa mi cuenta <span class="ob">*</span></span></label>`;
+  paso.addEventListener('click', e => { const b = e.target.closest('[data-ojo]'); if (!b) return; const i = b.previousElementSibling, ver = i.type === 'password'; i.type = ver ? 'text' : 'password'; b.textContent = ver ? 'Ocultar' : 'Mostrar'; });
+
+  function volver() { const v = new URLSearchParams(location.search).get('volver') || ''; location.href = 'redsocial.html' + (/^#\/[\w/-]*$/.test(v) ? v : '#/'); }
+  async function ocupado(b, fn) { const t = b.innerHTML; b.disabled = true; b.textContent = 'Un momento...'; error(''); try { await fn(); } catch (e) { if (!e.callar) error(e.message); if (e.campo) { const i = $(`[name=${e.campo}]`); if (i) { i.closest('.campo').classList.add('mal'); i.focus(); } } } finally { if (b.isConnected) { b.disabled = false; b.innerHTML = t; } } }
+  const cerrar = async borrar => { try { await (borrar ? auth.borrar() : auth.salir()); } catch (_) { try { await auth.salir(); } catch (_) {} } auth.usuario = null; };
+  // Los vendedores de Revende Ways no usan esta página: entran y publican desde su perfil (perfil.html).
+  async function esDeVendedor() {
+    await cerrar();
+    if (await aviso('Esta cuenta es de vendedor', 'Publicá y administrá tus ventas desde tu perfil en Revende Ways. Para usar la red como cliente, registrate con otro correo.', { aceptar: 'Ir a Revende Ways', cancelar: 'Cerrar' })) location.href = C.urlRevendeWays;
+  }
+  // Después de identificarse. "Iniciar sesión" solo deja pasar a quien ya se registró.
+  async function seguir({ iniciando, nueva } = {}) {
+    const r = await api('GET', '/cuenta');
+    if (r.esVendedor) return esDeVendedor();
+    if (r.cuenta) return volver();
+    if (iniciando && !auth.tieneContrasena()) { await cerrar(nueva); throw new Error('Esa cuenta de Google todavía no está registrada. Tocá "Crear tu cuenta".'); }
+    completar();
+  }
+
+  function ingreso(modo) {
+    const alta = modo === 'alta';
+    document.title = (alta ? 'Crear tu cuenta' : 'Iniciar sesión') + ' - Revende Ways';
+    paso.innerHTML = `<h1>${alta ? 'Creá tu cuenta' : 'Iniciá sesión'}</h1><p class="sub" style="font-size:15px">${alta ? 'Comprales a vendedores de tu ciudad y guardá tus datos de envío una sola vez.' : 'Entrá con la cuenta que ya registraste para comprar, publicar y ver tus pedidos.'}</p>
+      <div class="caja"><div id="error" class="error" role="alert" hidden></div>
+      <button class="btn borde ancho" id="google" type="button">${G} Continuar con Google</button><div class="o">o con tu correo</div>
+      <form novalidate>${alta ? `<div class="dos">${campo('nombre', '', { marcar: false })}${campo('apellido', '', { marcar: false })}</div>${campo('whatsapp', '', { marcar: false })}<p class="ayuda" style="margin:-8px 0 14px">Código de área y número, sin 0 ni 15. Lo usa el vendedor para coordinar tu pedido.</p>` : ''}
+        <div class="campo"><label for="correo">Correo electrónico <span class="ob" aria-hidden="true">*</span></label><input id="correo" name="correo" type="email" autocomplete="email" required></div>
+        ${clave('contrasena', 'Contraseña', { auto: alta ? 'new-password' : 'current-password' })}${alta ? '<p class="ayuda" style="margin:-8px 0 14px">Al menos 8 caracteres.</p>' + clave('repetir', 'Repetí la contraseña') + legales : ''}
+        <button class="btn azul ancho">${alta ? 'Crear tu cuenta' : 'Iniciar sesión'}</button></form>
+      ${alta ? '' : '<button class="btn borde ancho" id="otro" type="button" style="margin-top:10px">Crear tu cuenta</button><div style="text-align:center;margin-top:8px"><button class="texto-btn" id="olvide" type="button">Olvidé mi contraseña</button></div>'}</div>
+      ${alta ? '<p style="text-align:center">¿Ya tenés cuenta? <button class="texto-btn" id="otro" type="button">Iniciar sesión</button></p>' : ''}
+      <p class="sub" style="text-align:center;margin-top:14px;text-wrap:balance">¿Vendés con Revende Ways? Entrá y publicá <a href="${esc(C.urlRevendeWays)}" target="_blank" rel="noopener">desde tu perfil</a>.</p>
+      ${C.demo ? '<div class="caja"><b>Para probar la demostración</b><p class="sub" style="margin:4px 0 12px">Registrate con datos inventados y no uses contraseñas reales. También podés ver qué pasa si entra una vendedora, o cómo publica desde su perfil.</p><div class="accesos"><button class="btn claro ancho" id="demoVen" type="button">Entrar con una cuenta de vendedora</button><a class="btn claro ancho" data-ejemplo href="perfil-ejemplo.html">Ver el perfil de una vendedora</a></div></div>' : ''}`;
+    $('#otro').onclick = () => ingreso(alta ? 'entrar' : 'alta');
+    $('#google').onclick = e => ocupado(e.currentTarget, async () => { const nueva = await auth.google(); await seguir({ iniciando: !alta, nueva }); });
+    if ($('#demoVen')) $('#demoVen').onclick = async () => { await auth.ejemplo('ven_lucia'); await seguir(); };
+    if ($('#olvide')) $('#olvide').onclick = e => ocupado(e.currentTarget, async () => { const i = $('#correo'); if (!i.value.trim() || !i.checkValidity()) { i.focus(); throw new Error('Escribí tu correo arriba y volvé a tocar "Olvidé mi contraseña".'); } await auth.recuperar(i.value.trim()).catch(x => { if (!/coinciden/.test(x.message)) throw x; }); await aviso('Revisá tu correo', 'Si hay una cuenta con ese correo, te enviamos un enlace para crear una contraseña nueva.'); });
+    $('form').onsubmit = e => {
+      e.preventDefault(); const f = e.target;
+      if (!revisar(f)) return error(alta ? 'Completá los campos marcados con asterisco.' : 'Completá tu correo y tu contraseña.');
+      const d = leerForm(f);
+      if (alta && d.contrasena !== d.repetir) return error('Las contraseñas no coinciden.');
+      ocupado($('button.azul', f), async () => {
+        if (!alta) { await auth.entrar(d.correo, d.contrasena); return seguir({ iniciando: true }); }
+        // Si el alta en el servidor falló antes, la cuenta de acceso ya existe: no se crea dos veces.
+        if (!auth.usuario) await auth.registrar(d.correo, d.contrasena);
+        await guardarAlta(d);
+      });
+    };
+  }
+
+  async function guardarAlta(d) {
+    try { await api('POST', '/cuenta', { nombre: d.nombre, apellido: d.apellido, whatsapp: d.whatsapp, aceptoTerminos: true, aceptoPrivacidad: true, mayorDeEdad: true, versionLegal: C.versionLegal }); } catch (e) { if (e.esVendedor) return esDeVendedor(); throw e; }
+    envio();
+  }
+  // Se identificó, pero le faltan los datos del registro
+  function completar() {
+    document.title = 'Completá tus datos - Revende Ways';
+    const [n = '', ...a] = (auth.usuario.displayName || '').split(' '), falta = !auth.tieneContrasena();
+    paso.innerHTML = `<h1>Completá tus datos</h1><p class="sub" style="font-size:15px">Falta poco. Son los datos que necesita el vendedor para tu pedido.</p>
+      <div class="caja"><div id="error" class="error" role="alert" hidden></div><form novalidate><div class="dos">${campo('nombre', n, { marcar: false })}${campo('apellido', a.join(' '), { marcar: false })}</div>${campo('whatsapp', '', { marcar: false })}<p class="ayuda" style="margin:-8px 0 14px">Código de área y número, sin 0 ni 15.</p>
+      ${falta ? clave('contrasena', 'Crear contraseña') + '<p class="ayuda" style="margin:-8px 0 14px">Al menos 8 caracteres. Te permite entrar aunque no tengas Google a mano.</p>' : ''}${legales}<button class="btn azul ancho">Continuar</button></form></div><p style="text-align:center"><button class="texto-btn" id="salir" type="button">Usar otra cuenta</button></p>`;
+    $('#salir').onclick = async () => { await cerrar(); ingreso('entrar'); };
+    $('form').onsubmit = e => {
+      e.preventDefault(); if (!revisar(e.target)) return error('Completá los campos marcados con asterisco.');
+      const d = leerForm(e.target);
+      ocupado($('button.azul', e.target), async () => {
+        if (falta && !auth.tieneContrasena()) await auth.crearContrasena(d.contrasena);
+        await guardarAlta(d);
+      });
+    };
+  }
+
+  // Último paso, se puede dejar para después
+  function envio() {
+    document.title = 'Datos de envío - Revende Ways';
+    paso.innerHTML = `<h1>¡Tu cuenta está lista!</h1><p class="sub" style="font-size:15px">Cargá tus datos de envío ahora y tus pedidos se completan solos. Con tu ciudad también te mostramos vendedores cercanos.</p>
+      <div class="caja"><div id="error" class="error" role="alert" hidden></div><form novalidate>${campo('direccion')}${campo('direccionAlternativa')}${campo('provincia')}${campo('ciudad')}${campo('codigoPostal')}<button class="btn azul ancho">Guardar y entrar</button></form></div><p style="text-align:center"><button class="texto-btn" id="despues" type="button">Completar más tarde</button></p>`;
+    activarCiudad(paso); scrollTo(0, 0);
+    $('#despues').onclick = volver;
+    $('form').onsubmit = e => { e.preventDefault(); if (!revisar(e.target)) return error('Completá los campos marcados, o elegí "Completar más tarde".'); ocupado($('button.azul', e.target), async () => { await api('PATCH', '/cuenta', leerForm(e.target)); volver(); }); };
+  }
+
+  auth.listo.then(async () => {
+    RED.bannerDemo();
+    ingreso(new URLSearchParams(location.search).get('modo') === 'alta' ? 'alta' : 'entrar');
+    if (auth.usuario) { try { await seguir(); } catch (_) {} }
+  }).catch(() => { paso.innerHTML = '<div class="vacio"><h2>No pudimos cargar la página</h2><p>Revisá tu conexión y volvé a intentar.</p><button class="btn azul" onclick="location.reload()">Reintentar</button></div>'; });
+})();
+</script>
+</body>
+</html>

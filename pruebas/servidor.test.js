@@ -1,0 +1,371 @@
+// Pruebas del servidor: npm test
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../src/redsocial_worker.js';
+import { base, dependenciasDemo, catalogo } from '../src/demo_datos.js';
+const { crearApp, bdMemoria, whatsappAR, parecidas, categoriaDePalabra } = worker._interno;
+
+function armar(cambios = {}, dep = {}) {
+  const bd = bdMemoria(structuredClone({ ...base, 'clientesRed/lector': { nombre: 'Leo', apellido: 'Lector', perfilId: 'clector00001' }, ...cambios }));
+  const deps = { ...dependenciasDemo(bd, { PANEL_ADMIN_KEY: 'clave-admin' }), ...dep };
+  const app = crearApp(deps), fondo = [];
+  const api = async (metodo, ruta, { uid, body, admin, origen } = {}) => {
+    const headers = { 'Content-Type': 'application/json' };
+    // Las lecturas se hacen como cliente registrado, salvo el inicio. uid: null = sin sesión.
+    if (uid === undefined && metodo === 'GET' && !/^\/(inicio|admin|salud)/.test(ruta)) uid = 'lector';
+    if (uid) headers.Authorization = 'Bearer demo:' + uid;
+    if (admin) headers['X-Panel-Admin-Key'] = admin;
+    if (origen) headers.Origin = origen;
+    const r = await app.atender(new Request('https://red.prueba/api' + ruta, { method: metodo, headers, body: body ? JSON.stringify(body) : undefined }), p => fondo.push(p));
+    await Promise.all(fondo.splice(0));
+    const texto = await r.text();
+    return { s: r.status, h: r.headers, texto, ...(texto ? JSON.parse(texto) : {}) };
+  };
+  return { bd, api, deps, app };
+}
+const alta = { nombre: 'Ana', apellido: 'Gómez', whatsapp: '0291 15 499-1124', direccion: 'Calle 1 100', direccionAlternativa: 'Portón gris', provincia: 'Buenos Aires', ciudad: 'bahia blanca', codigoPostal: '8000', aceptoTerminos: true, aceptoPrivacidad: true, mayorDeEdad: true };
+const conCliente = async (x, uid = 'cli_ana') => { const r = await x.api('POST', '/cuenta', { uid, body: alta }); assert.equal(r.s, 200, r.error); return r; };
+let n = 0;
+const compra = (mas = {}) => ({ clave: 'clave-de-prueba-' + (++n), aceptoTerminos: true, aceptoPrivacidad: true, entrega: 'domicilio', vendedor: 'vdemolucia01', tienda: 'calzados', cat: 'calzados', id: 1, cantidad: 1, seleccion: { talle: '40' }, ...mas });
+const PUB_COMBO = Object.keys(base).find(k => k.startsWith('publicaciones/') && base[k].tipo === 'combo').split('/')[1];
+const aprobar = async (x, ped) => { const d = await x.bd.leer('pedidosRed/' + ped); await x.bd.guardar(`usuarios/${d.vendedorUid}/pedidos/${d.pedidoId}`, { estado: 'entregado' }); };
+
+test('WhatsApp argentino', () => {
+  for (const v of ['0291 15 499-1124', '+54 9 291 4991124', '2914991124', '5492914991124']) assert.equal(whatsappAR(v), '5492914991124', v);
+  assert.equal(whatsappAR('11 15 2345 6789'), '5491123456789');
+  assert.equal(whatsappAR('123'), '');
+});
+test('detector: sinónimos y errores de tipeo', () => {
+  assert.equal(categoriaDePalabra('zapas'), 'calzados');
+  assert.equal(categoriaDePalabra('perfune'), 'perfumes');
+  assert.equal(categoriaDePalabra('zapatiya'), 'calzados');
+  assert.equal(categoriaDePalabra('mesa'), null);
+  assert.ok(parecidas('zapatilla', 'zapatillas') > 0.7);
+});
+test('inicio público: no filtra datos privados', async () => {
+  const x = armar(), r = await x.api('GET', '/inicio');
+  assert.equal(r.s, 200); assert.equal(r.publicaciones.length, 6);
+  assert.equal(r.publicaciones[0].tipo, 'combo');
+  const todo = [r.texto, ...(await Promise.all(['/vendedores', '/sociedades', '/perfil/vdemolucia01', '/perfil/vdemolucia01/opiniones', '/perfil/vdemolucia01/publicaciones', '/perfil/vdemolucia01/tienda/calzados'].map(u => x.api('GET', u)))).map(z => { assert.equal(z.s, 200); return z.texto; })].join();
+  for (const m of ['RW-DEMO', 'ven_lucia', 'cli_sofia', '291000', 'ejemplo.com', 'inversion', 'ganancia', 'dato privado', 'porcentaje', '"lat"']) assert.ok(!todo.includes(m), 'filtra ' + m);
+});
+test('precio: mismo cálculo que tienda.html (margen, promoción, manual, variante)', async () => {
+  let x = armar();
+  let r = await x.api('GET', '/producto?vendedor=vdemolucia01&tienda=calzados&cat=calzados&id=1');
+  assert.equal(r.producto.precio, Math.round(37000 * 1.30));
+  r = await x.api('GET', '/producto?vendedor=vdemolucia01&tienda=perfumes&cat=perfumes&id=2');
+  assert.equal(r.producto.antes, 6800); assert.equal(r.producto.precio, 5780); assert.equal(r.producto.pct, 15);
+  x = armar({ 'usuarios/ven_lucia': { ...base['usuarios/ven_lucia'], preciosManualCat: { perfumes: { 2: 9999 } } }, 'configuracionGlobal/preciosVariantesGlobal': { calzados: { 1: { 43: 40000 } } } });
+  assert.equal((await x.api('GET', '/producto?vendedor=vdemolucia01&tienda=perfumes&cat=perfumes&id=2')).producto.precio, 9999);
+  r = await x.api('GET', '/producto?vendedor=vdemolucia01&tienda=calzados&cat=calzados&id=1');
+  assert.equal(r.producto.preciosOpcion['43'].precio, 52000);
+});
+test('sin stock: global, del vendedor o eliminado, la publicación se sigue viendo', async () => {
+  const ver = async x => (await x.api('GET', '/publicacion/' + PUB_COMBO));
+  const casos = [armar({ 'configuracionGlobal/stockGlobal': { calzados: { 2: false } } }),
+    armar({ 'usuarios/ven_lucia': { ...base['usuarios/ven_lucia'], stockProductosCat: { calzados: { 2: false } } } }),
+    armar({}, { catalogoVivo: async () => ({ catalogos: { calzados: [1] }, agregados: {}, precios: [], ocultas: [] }) }),
+    armar({}, { catalogoBase: async () => ({ ...catalogo, calzados: catalogo.calzados.slice(0, 1) }) })];
+  for (const x of casos) {
+    const r = await ver(x);
+    assert.equal(r.s, 200); assert.deepEqual(r.publicacion.productos.map(p => p.estado), ['ok', 'sin_stock']);
+    assert.equal(r.publicacion.combo.estado, 'sin_stock'); assert.ok(r.publicacion.productos[1].imagen);
+    assert.equal((await x.api('GET', '/combo/' + PUB_COMBO)).s, 409);
+  }
+});
+test('combo apagado o tienda sin márgenes: se ve, pero no se compra', async () => {
+  const x = armar({ 'usuarios/ven_lucia/combos/combo_demo1': { ...base['usuarios/ven_lucia/combos/combo_demo1'], activo: false } });
+  assert.equal((await x.api('GET', '/publicacion/' + PUB_COMBO)).publicacion.combo.estado, 'en_actualizacion');
+  const r = await x.api('GET', '/perfil/vdemovaleria/tienda/perfumes');
+  assert.equal(r.s, 409); assert.match(r.error, /tienda de la vendedora está en actualización/);
+});
+test('sociedades: integrantes, tienda propia y aviso', async () => {
+  const r = await armar().api('GET', '/sociedades');
+  assert.equal(r.sociedades.length, 2);
+  const v = r.sociedades[1].integrantes.find(i => i.nombre === 'Valeria');
+  assert.equal(v.tienda, null);
+  assert.equal(v.aviso, 'La tienda de la vendedora está en actualización. Volvé más tarde o podés visitar la tienda de otro miembro de la sociedad.');
+  assert.equal(r.sociedades[0].integrantes[1].tienda, 'calzados');
+});
+test('registro: valida, guarda y arma la ficha pública', async () => {
+  const x = armar();
+  assert.equal((await x.api('POST', '/cuenta', { body: alta })).s, 401);
+  assert.equal((await x.api('POST', '/cuenta', { uid: 'a', body: { ...alta, whatsapp: '12' } })).campo, 'whatsapp');
+  assert.equal((await x.api('POST', '/cuenta', { uid: 'a', body: { ...alta, aceptoTerminos: false } })).s, 400);
+  assert.equal((await x.api('POST', '/cuenta', { uid: 'a', body: { ...alta, mayorDeEdad: undefined } })).s, 400);
+  const r = await x.api('POST', '/cuenta', { uid: 'a', body: { ...alta, direccion: '', codigoPostal: '' } });
+  assert.equal(r.cuenta.ciudad, 'Bahía Blanca'); assert.deepEqual(r.faltan.map(f => f.campo), ['direccion', 'codigoPostal']);
+  const f = await x.api('GET', '/perfil/' + r.cuenta.perfilId);
+  assert.equal(f.perfil.apellido, 'G.'); assert.ok(!f.texto.includes('4991124')); assert.ok(!f.texto.includes('Calle'));
+  assert.equal((await x.api('POST', '/cuenta', { uid: 'a', body: { ...alta, nombre: 'Otra' } })).cuenta.nombre, 'Ana');
+});
+test('compra: pedido igual al de tienda.html y WhatsApp con el mismo mensaje', async () => {
+  let enviado; const x = armar(); const real = x.deps.registrarPedido;
+  x.deps.registrarPedido = async (p, q) => { enviado = p; return real(p, q); };
+  await conCliente(x);
+  const r = await x.api('POST', '/comprar', { uid: 'cli_ana', body: compra({ cantidad: 2 }) });
+  assert.equal(r.s, 200, r.error); assert.equal(r.total, 48100 * 2 + 12000);
+  assert.equal(enviado.codigoVendedor, 'RW-DEMO1'); assert.equal(enviado.telefono, '2914991124'); assert.equal(enviado.items[0].talle, '40');
+  assert.equal(enviado.productos[0], 'Zapatilla urbana Celeste Nube (T.40)'); assert.equal(enviado.nicho, 'calzados'); assert.equal(enviado.tipoEntrega, 'domicilio');
+  assert.equal(r.whatsapp, 'https://wa.me/5492910000001?text=' + encodeURIComponent('Hola Lucía acabo de confirmar un pedido en tu tienda a nombre de Ana Gómez, espero la factura pendiente de pago. Muchas gracias ♥'));
+});
+test('compra: combo reparte el precio exacto y exige las opciones', async () => {
+  let enviado; const x = armar(); const real = x.deps.registrarPedido; x.deps.registrarPedido = async (p, q) => { enviado = p; return real(p, q); };
+  await conCliente(x);
+  const c = compra({ publicacion: PUB_COMBO, combo: { 'calzados:1': { talle: '40' } }, entrega: 'retiro', id: undefined });
+  assert.match((await x.api('POST', '/comprar', { uid: 'cli_ana', body: c })).error, /talle/);
+  const r = await x.api('POST', '/comprar', { uid: 'cli_ana', body: { ...c, combo: { 'calzados:1': { talle: '40' }, 'calzados:2': { talle: '41' } } } });
+  assert.equal(r.s, 200, r.error); assert.equal(r.total, 93000);
+  assert.equal(enviado.items.reduce((a, i) => a + i.precio, 0), 92000); assert.ok(enviado.items.every(i => i.comboRealId === 'combo_demo1' && i.cantidad === 1));
+});
+test('compra: indumentaria manda moldería y color', async () => {
+  let enviado; const x = armar(); const real = x.deps.registrarPedido; x.deps.registrarPedido = async (p, q) => { enviado = p; return real(p, q); };
+  await conCliente(x);
+  const b = compra({ vendedor: 'vdemodiego01', tienda: 'indumentaria', cat: 'indumentaria', id: 68001, seleccion: { molderia: 'hombre', talle: 'XS', color: 'Blanco' } });
+  assert.match((await x.api('POST', '/comprar', { uid: 'cli_ana', body: b })).error, /talle/);
+  const r = await x.api('POST', '/comprar', { uid: 'cli_ana', body: { ...b, seleccion: { molderia: 'mujer', talle: 'XS', color: 'Blanco' } } });
+  assert.equal(r.s, 200, r.error); assert.equal(enviado.items[0].molderia, 'mujer'); assert.equal(enviado.items[0].color, 'Blanco');
+});
+test('compra: errores no abren WhatsApp ni duplican', async () => {
+  const x = armar(); await conCliente(x);
+  x.deps.registrarPedido = async () => ({ ok: false, error: 'El precio no coincide' });
+  let r = await x.api('POST', '/comprar', { uid: 'cli_ana', body: compra() });
+  assert.equal(r.s, 409); assert.equal(r.error, 'El precio no coincide'); assert.equal(r.whatsapp, undefined);
+  x.deps.registrarPedido = async () => { throw new Error('tiempo agotado'); };
+  r = await x.api('POST', '/comprar', { uid: 'cli_ana', body: compra() }); assert.equal(r.s, 502); assert.equal(r.verPedidos, true);
+  const y = armar(); await conCliente(y); let veces = 0; const real = y.deps.registrarPedido; y.deps.registrarPedido = async p => { veces++; return real(p); };
+  const c = compra(), [a, b] = await Promise.all([y.api('POST', '/comprar', { uid: 'cli_ana', body: c }), y.api('POST', '/comprar', { uid: 'cli_ana', body: c })]);
+  const d = await y.api('POST', '/comprar', { uid: 'cli_ana', body: c });
+  assert.equal(veces, 1); assert.deepEqual([a.s, b.s].sort(), [200, 409]); assert.equal(d.repetido, true);
+  assert.equal((await y.api('POST', '/comprar', { uid: 'cli_ana', body: compra({ totalVisto: 1 }) })).cambioPrecio, true);
+  assert.equal((await y.api('POST', '/comprar', { uid: 'cli_ana', body: compra({ cantidad: 1e9 }) })).s, 400);
+});
+test('calificación: solo con compra aprobada y recibida, una vez', async () => {
+  const x = armar(); await conCliente(x);
+  const { pedido } = await x.api('POST', '/comprar', { uid: 'cli_ana', body: compra() });
+  const cal = (uid = 'cli_ana', estrellas = 5) => x.api('POST', `/pedidos/${pedido}/calificar`, { uid, body: { estrellas, comentario: 'Genial' } });
+  assert.equal((await cal()).s, 409);
+  assert.equal((await x.api('POST', `/pedidos/${pedido}/entregado`, { uid: 'cli_ana' })).s, 409);
+  await aprobar(x, pedido);
+  assert.equal((await x.api('GET', '/mis-pedidos', { uid: 'cli_ana' })).pedidos[0].situacion, 'aprobado');
+  assert.equal((await cal()).s, 409);
+  assert.equal((await x.api('POST', `/pedidos/${pedido}/entregado`, { uid: 'ven_martin' })).s, 404);
+  assert.equal((await x.api('POST', `/pedidos/${pedido}/entregado`, { uid: 'ven_lucia' })).situacion, 'entregado');
+  assert.equal((await cal('cli_ana', 6)).s, 400);
+  await conCliente(x, 'cli_otro'); assert.equal((await cal('cli_otro')).s, 404);
+  const dos = await Promise.all([cal(), cal()]); assert.deepEqual(dos.map(d => d.s).sort(), [200, 409]);
+  const p = (await x.api('GET', '/perfil/vdemolucia01')).perfil; assert.equal(p.opiniones, 10); assert.equal(p.estrellas, 4.8);
+});
+test('publicaciones del vendedor: combo, promoción y productos', async () => {
+  const x = armar();
+  const o = await x.api('GET', '/vendedor/opciones', { uid: 'ven_lucia' });
+  assert.equal(o.combos.length, 2); assert.equal(o.tiendas.find(t => t.id === 'perfumes').promocion, 'Semana del perfume');
+  const crear = (uid, body) => x.api('POST', '/publicaciones', { uid, body: { como: 'vendedor', texto: 'Hola', ...body } });
+  assert.equal((await crear('ven_lucia', { tipo: 'combo', tienda: 'perfumes', comboId: 'combo_demo2' })).publicacion.combo.precio, 21000);
+  await new Promise(ok => setTimeout(ok, 3)); // para que no queden en el mismo milisegundo
+  assert.equal((await crear('ven_lucia', { tipo: 'promocion', tienda: 'perfumes', productos: [{ cat: 'perfumes', id: 1 }, { cat: 'perfumes', id: 2 }] })).publicacion.productos.length, 1);
+  assert.equal((await crear('ven_valeria', { tipo: 'productos', tienda: 'perfumes', productos: [{ cat: 'perfumes', id: 1 }] })).s, 400);
+  assert.equal((await crear('ven_carla', { tipo: 'productos', tienda: 'belleza', productos: [{ cat: 'belleza_maquillaje', id: 50001 }] })).s, 400);
+  assert.equal((await crear('cli_x', { tipo: 'productos', tienda: 'perfumes', productos: [] })).s, 403);
+  assert.equal((await x.api('GET', '/inicio')).publicaciones[0].tipo, 'promocion');
+});
+test('publicaciones del cliente: inicio, perfil, pausar y borrar', async () => {
+  const x = armar(); const { cuenta } = await conCliente(x);
+  const r = await x.api('POST', '/publicaciones', { uid: 'cli_ana', body: { texto: 'Busco zapas <b>talle 40</b>', fotos: ['https://otro.sitio/x.jpg'] } });
+  assert.deepEqual(r.publicacion.fotos, []);
+  const id = r.publicacion.id;
+  assert.equal((await x.api('GET', '/inicio')).publicaciones[0].id, id);
+  assert.equal((await x.api('GET', `/perfil/${cuenta.perfilId}/publicaciones`)).publicaciones.length, 1);
+  assert.equal((await x.api('DELETE', '/publicaciones/' + id, { uid: 'ven_lucia' })).s, 403);
+  await x.api('PATCH', '/publicaciones/' + id, { uid: 'cli_ana', body: { pausada: true } });
+  assert.equal((await x.api('GET', `/perfil/${cuenta.perfilId}/publicaciones`)).publicaciones.length, 0);
+  assert.equal((await x.api('GET', `/perfil/${cuenta.perfilId}/publicaciones`, { uid: 'cli_ana' })).publicaciones.length, 1);
+  await x.api('DELETE', '/publicaciones/' + id, { uid: 'cli_ana' });
+  assert.equal((await x.api('GET', '/publicacion/' + id)).s, 404);
+  for (let i = 0; i < 9; i++) await x.api('POST', '/publicaciones', { uid: 'cli_ana', body: { texto: 'hola ' + i } });
+  assert.equal((await x.api('POST', '/publicaciones', { uid: 'cli_ana', body: { texto: 'una más' } })).s, 429);
+});
+test('recomendaciones: aprende de lo que busca y prioriza su ciudad', async () => {
+  const x = armar(); await conCliente(x);
+  assert.equal((await x.api('GET', '/recomendados', { uid: 'cli_ana' })).personalizado, false);
+  const b = await x.api('GET', '/buscar?q=perfunes', { uid: 'cli_ana' });
+  assert.equal(b.publicaciones[0].tipo, 'promocion');
+  const r = await x.api('GET', '/recomendados', { uid: 'cli_ana' });
+  assert.equal(r.personalizado, true); assert.ok(r.productos.every(p => p.cat === 'perfumes')); assert.equal(r.productos[0].vendedor.mismaCiudad, true);
+  assert.ok(!r.productos.some(p => p.id === 50001));
+  await x.api('POST', '/intereses', { uid: 'cli_ana', body: { apagado: true } });
+  assert.equal((await x.api('GET', '/recomendados', { uid: 'cli_ana' })).apagado, true);
+});
+test('cercanía: misma ciudad primero, después por distancia', async () => {
+  const x = armar(); await conCliente(x);
+  const r = await x.api('GET', '/vendedores', { uid: 'cli_ana' });
+  assert.deepEqual(r.vendedores.map(v => v.nombre), ['Lucía', 'Martín', 'Carla', 'Diego']);
+  assert.ok(r.vendedores[2].km > 15 && r.vendedores[2].km < 40);
+  assert.equal((await x.api('GET', '/inicio?zona=ciudad', { uid: 'cli_ana' })).publicaciones.length, 4);
+});
+test('denuncias, bloqueo y moderación', async () => {
+  const x = armar(); await conCliente(x);
+  for (let i = 0; i < 5; i++) await conCliente(x, 'u' + i);
+  for (let i = 0; i < 5; i++) assert.equal((await x.api('POST', '/denuncias', { uid: 'u' + i, body: { publicacion: PUB_COMBO, motivo: 'spam' } })).s, 200);
+  assert.ok((await x.api('POST', '/denuncias', { uid: 'u0', body: { publicacion: PUB_COMBO } })).repetida);
+  assert.ok(!(await x.api('GET', '/inicio')).publicaciones.some(p => p.id === PUB_COMBO));
+  assert.equal((await x.api('GET', '/admin/denuncias')).s, 403); assert.equal((await x.api('GET', '/admin/denuncias', { admin: 'clave-admin2' })).s, 403);
+  assert.equal((await x.api('GET', '/admin/denuncias', { admin: 'clave-admin' })).denuncias[0].motivos.length, 5);
+  await x.api('POST', '/admin/publicaciones/' + PUB_COMBO, { admin: 'clave-admin', body: { accion: 'restaurar' } });
+  assert.ok((await x.api('GET', '/inicio')).publicaciones.some(p => p.id === PUB_COMBO));
+  await x.api('POST', '/bloqueos', { uid: 'cli_ana', body: { perfil: 'vdemolucia01' } });
+  assert.ok(!(await x.api('GET', '/inicio', { uid: 'cli_ana' })).publicaciones.some(p => p.autor.nombre === 'Lucía'));
+});
+test('eliminar la cuenta borra los datos personales', async () => {
+  const x = armar(); const { cuenta } = await conCliente(x);
+  await x.api('POST', '/publicaciones', { uid: 'cli_ana', body: { texto: 'chau' } });
+  assert.equal((await x.api('DELETE', '/cuenta', { uid: 'cli_ana' })).eliminada, true);
+  assert.equal(await x.bd.leer('clientesRed/cli_ana'), null); assert.equal((await x.api('GET', '/perfil/' + cuenta.perfilId)).s, 404);
+  assert.equal((await x.api('GET', '/inicio')).publicaciones.length, 6);
+});
+test('permisos de origen y rutas inexistentes', async () => {
+  const x = armar();
+  assert.equal((await x.api('GET', '/salud', { origen: 'https://mitienda.revendeways.shop' })).h.get('Access-Control-Allow-Origin'), 'https://mitienda.revendeways.shop');
+  assert.equal((await x.api('GET', '/salud', { origen: 'https://otro.com' })).h.get('Access-Control-Allow-Origin'), null);
+  assert.equal((await x.api('GET', '/nada')).s, 404); assert.equal((await x.api('POST', '/inicio', { body: {} })).s, 405);
+  assert.equal((await x.api('GET', '/perfil/..%2Fusuarios')).s, 404);
+});
+
+test('nunca sale el precio mayorista ni el margen', async () => {
+  const x = armar(); await conCliente(x); let todo = '';
+  for (const r of ['/inicio', '/buscar?q=zapatillas', '/perfil/vdemolucia01', '/perfil/vdemolucia01/tienda/calzados', '/producto?vendedor=vdemolucia01&tienda=calzados&cat=calzados&id=1', '/combo/' + PUB_COMBO, '/recomendados', '/sociedades']) { const d = await x.api('GET', r, { uid: 'cli_ana' }); assert.equal(d.s, 200, r); todo += d.texto; }
+  for (const costo of [37000, 41000]) assert.ok(!new RegExp(':' + costo + '[,}]').test(todo), 'aparece el costo ' + costo);
+  assert.ok(!/porcentaje|rangos|precioCosto/.test(todo));
+});
+test('categorías creadas en el panel: nombre propio y filtro; las ocultas no aparecen', async () => {
+  const vivo = await dependenciasDemo(null, {}).catalogoVivo();
+  const x = armar({}, { catalogoVivo: async () => ({ ...vivo, ocultas: ['libreria'], extras: ['mascotas'], nombres: { mascotas: 'Mascotas y más', bazar: 'Hogar' }, agregados: { mascotas: [{ id: 900001, nombre: 'Correa', precio: 5000, imagen: 'https://x.test/a.png' }] } }) });
+  const l = (await x.api('GET', '/categorias')).categorias;
+  assert.equal(l.find(c => c.id === 'mascotas').nombre, 'Mascotas y más'); assert.equal(l.find(c => c.id === 'bazar').nombre, 'Hogar'); assert.ok(!l.some(c => c.id === 'libreria'));
+});
+
+test('la red es para clientes: un vendedor no se registra, no compra ni publica como cliente', async () => {
+  const x = armar();
+  const a = await x.api('POST', '/cuenta', { uid: 'ven_lucia', body: alta });
+  assert.equal(a.s, 403); assert.equal(a.esVendedor, true); assert.match(a.error, /cuenta es de vendedor/);
+  for (const [m, r, body] of [['POST', '/comprar', compra()], ['POST', '/publicaciones', { texto: 'hola' }], ['GET', '/mis-pedidos'], ['POST', '/denuncias', { publicacion: PUB_COMBO }], ['POST', '/bloqueos', {}]]) assert.equal((await x.api(m, r, { uid: 'ven_lucia', body })).s, 403, r);
+  // Reconoce por el correo a quien entra a Revende Ways solo con su código.
+  const y = armar({}, { verificarToken: async () => ({ uid: 'otro', email: 'Demo@ejemplo.com' }) });
+  assert.equal((await y.api('POST', '/cuenta', { uid: 'otro', body: alta })).s, 403);
+  // Desde perfil.html sigue publicando.
+  assert.equal((await x.api('POST', '/publicaciones', { uid: 'ven_lucia', body: { como: 'vendedor', tipo: 'productos', tienda: 'calzados', productos: [{ cat: 'calzados', id: 1 }], texto: 'x' } })).s, 200);
+});
+test('sin sesión solo se ve el inicio', async () => {
+  const x = armar();
+  assert.equal((await x.api('GET', '/inicio', { uid: null })).s, 200);
+  const leer = ['/vendedores', '/sociedades', '/buscar?q=zapatilla', '/buscar/productos?q=zapatilla', '/perfil/vdemolucia01', '/perfil/vdemolucia01/publicaciones', '/perfil/vdemolucia01/opiniones', '/perfil/vdemolucia01/tienda/calzados', '/combo/' + PUB_COMBO, '/publicacion/' + PUB_COMBO,
+    '/producto?vendedor=vdemolucia01&tienda=calzados&cat=calzados&id=1', '/inicio?zona=ciudad', '/inicio?zona=cercanos', '/mis-pedidos', '/recomendados', '/cuenta'];
+  for (const r of leer) assert.equal((await x.api('GET', r, { uid: null })).s, 401, r);
+  for (const r of leer.slice(0, -1)) assert.ok((await x.api('GET', r, { uid: 'sin_registro' })).s >= 401, 'sin registro ' + r);
+  for (const [m, r] of [['POST', '/comprar'], ['POST', '/publicaciones'], ['POST', '/fotos'], ['POST', '/denuncias'], ['POST', '/bloqueos'], ['POST', '/intereses'], ['PATCH', '/cuenta'], ['DELETE', '/cuenta'], ['POST', '/pedidos/1234567890123abcdef/entregado'], ['POST', '/pedidos/1234567890123abcdef/calificar'], ['PATCH', '/publicaciones/' + PUB_COMBO], ['DELETE', '/publicaciones/' + PUB_COMBO]]) {
+    assert.equal((await x.api(m, r, { uid: null, body: {} })).s, 401, m + ' ' + r);
+    if (!/pedidos\/|publicaciones\//.test(r)) assert.ok((await x.api(m, r, { uid: 'sin_registro', body: {} })).s >= 403, 'sin registro ' + r);
+  }
+});
+test('mi ciudad: primero lo que más interesa, y al azar con semilla', async () => {
+  const x = armar(); await conCliente(x); await conCliente(x, 'cli_dos');
+  const ver = async (mas = '', uid = 'cli_ana') => (await x.api('GET', '/inicio?zona=ciudad' + mas, { uid })).publicaciones;
+  const antes = await ver(); assert.equal(antes.length, 4); assert.ok(antes.every(p => p.autor.ciudad === 'Bahía Blanca'));
+  const termo = antes.find(p => /mate/.test(p.texto)).id; assert.notEqual(antes[0].id, termo);
+  const abrir = uid => x.api('GET', '/producto?vendedor=vdemomartin1&tienda=bazar&cat=bazar_bazar&id=60001&pub=' + termo, { uid });
+  await abrir('cli_ana'); await abrir('cli_ana'); assert.equal((await x.bd.leer('publicaciones/' + termo)).interacciones, 1, 'una vez por persona');
+  await abrir('cli_dos'); await abrir('ven_martin'); assert.equal((await x.bd.leer('publicaciones/' + termo)).interacciones, 2, 'la propia no cuenta');
+  await x.api('GET', '/combo/' + PUB_COMBO, { uid: 'cli_ana' });
+  // Un producto que no es de esa publicación no suma.
+  await x.api('GET', '/producto?vendedor=vdemolucia01&tienda=calzados&cat=calzados&id=1&pub=' + termo, { uid: 'cli_ana' });
+  const y = armar(Object.fromEntries([termo, PUB_COMBO].map(id => ['publicaciones/' + id, { ...base['publicaciones/' + id], interacciones: id === termo ? 9 : 2 }]))); await conCliente(y);
+  assert.deepEqual((await y.api('GET', '/inicio?zona=ciudad', { uid: 'cli_ana' })).publicaciones.slice(0, 2).map(p => p.id), [termo, PUB_COMBO]);
+  const s = async n => (await ver('&orden=azar&semilla=' + n)).map(p => p.id).join();
+  assert.equal(await s('a1'), await s('a1')); assert.ok(new Set(await Promise.all(['a1', 'b2', 'c3', 'd4', 'e5', 'f6'].map(s))).size > 2);
+  assert.ok(!/interacciones/.test((await x.api('GET', '/inicio')).texto));
+});
+test('vendedor más cercano: por domicilio o por teléfono, sin mostrar coordenadas', async () => {
+  const x = armar(); await conCliente(x);
+  const ver = async (h, uid = 'cli_ana') => { const r = await x.app.atender(new Request('https://red.prueba/api/inicio?zona=cercanos', { headers: { Authorization: 'Bearer demo:' + uid, ...h } })); return { s: r.status, ...(await r.json()) }; };
+  let r = await ver(); assert.ok(r.publicaciones.every(p => p.autor.tipo === 'vendedor'));
+  const ciudades = l => [...new Set(l.publicaciones.map(p => p.autor.ciudad))];
+  assert.deepEqual(ciudades(r), ['Bahía Blanca', 'Punta Alta', 'La Plata']);
+  r = await ver({ 'X-Ubicacion': '-34.92,-57.95' }); assert.equal(ciudades(r)[0], 'La Plata');
+  assert.ok(!/"lat"|"lon"|telefonoUbic/.test(JSON.stringify(r)));
+  assert.equal((await ver({}, 'lector')).completarCiudad, true); assert.equal((await ver({ 'X-Ubicacion': '-34.92,-57.95' }, 'lector')).s, 200); assert.equal((await ver({ 'X-Ubicacion': '999,1' }, 'lector')).s, 400);
+  // El vendedor comparte la ubicación de su teléfono y pasa a ser el más cercano.
+  const p = await x.api('POST', '/vendedor/perfil', { uid: 'ven_diego', body: { ubicacion: { lat: -38.7181234, lon: -62.2661234 } } });
+  assert.equal(p.ubicacion, 'telefono'); assert.ok(!p.texto.includes('38.7'));
+  assert.deepEqual((await x.bd.leer('perfilesPublicos/vdemodiego01')).telefonoUbic.lat, -38.72);
+  assert.equal((await ver()).publicaciones.find(q => q.autor.nombre === 'Diego').autor.km < 10, true);
+  await x.api('POST', '/vendedor/perfil', { uid: 'ven_diego', body: { ubicacion: null } }); assert.ok((await ver()).publicaciones.find(q => q.autor.nombre === 'Diego').autor.km > 400);
+  // Con calle y altura se ubica dentro de la ciudad.
+  const y = armar({ 'usuarios/ven_martin': { ...base['usuarios/ven_martin'], direccion: 'Alem 1250' } });
+  await y.api('GET', '/vendedor/opciones', { uid: 'ven_martin' }); const f = await y.bd.leer('perfilesPublicos/vdemomartin1');
+  assert.notEqual(f.lat, -38.718); assert.equal(f.ciudad, 'Bahía Blanca'); assert.ok(!JSON.stringify(f).includes('Alem'));
+});
+test('buscador de sociedades: nombre, integrante, creador y celular', async () => {
+  const x = armar(), b = async t => (await x.api('GET', '/sociedades?q=' + encodeURIComponent(t)));
+  const n = async t => (await b(t)).sociedades.map(s => s.nombre).sort();
+  const todas = await n(''); assert.equal(todas.length, 2);
+  assert.deepEqual(await n('pasos'), ['Pasos del Sur']); assert.deepEqual(await n('PASOS DEL SUR'), ['Pasos del Sur']);
+  assert.deepEqual(await n('martin sosa'), ['Pasos del Sur']); assert.deepEqual(await n('sosa'), ['Pasos del Sur']); assert.deepEqual(await n('mart'), ['Pasos del Sur']);
+  assert.deepEqual(await n('lucia ferreyra'), todas); assert.deepEqual(await n('valerya paz'), ['Aromas Unidos']);
+  assert.deepEqual(await n('2910000002'), ['Pasos del Sur']); assert.deepEqual(await n('+54 9 291 000-0002'), ['Pasos del Sur']); assert.deepEqual(await n('0291 15 000-0005'), ['Aromas Unidos']);
+  assert.deepEqual(await n('29100000'), todas);
+  const corto = await b('2910'); assert.equal(corto.sociedades.length, 0); assert.equal(corto.faltanNumeros, true);
+  assert.deepEqual(await n('no existe nadie asi'), []);
+  for (const t of ['', '2910000002', 'lucia']) assert.ok(!/291000|"tels"|whatsapp/i.test((await b(t)).texto), 'muestra un teléfono');
+  assert.ok((await b('')).sociedades.every(s => s.categoriaNombre));
+});
+test('buscador de productos: solo lo que un emprendedor tiene publicado o en su tienda', async () => {
+  const x = armar(), b = t => x.api('GET', '/buscar?q=' + encodeURIComponent(t));
+  let r = await b('zapatilla'); assert.ok(r.productos.length >= 2); assert.ok(r.productos.every(p => p.cat === 'calzados' && p.precio > 37000 && p.vendedor.id));
+  assert.deepEqual(new Set(r.productos.map(p => p.vendedor.nombre)), new Set(['Lucía', 'Martín']));
+  assert.equal((await b('termo')).productos[0].nombre, 'Termo de acero 1 litro');
+  // El colágeno está en el catálogo general, pero nadie tiene tienda de suplementos.
+  assert.ok(catalogo.suplementos.some(p => /Colágeno/.test(p.nombre))); r = await b('colageno'); assert.deepEqual(r.productos, []);
+  // Aparece cuando alguien configura esa tienda; una tienda sin márgenes no cuenta.
+  const con = m => armar({ 'usuarios/ven_martin': { ...base['usuarios/ven_martin'], configTiendaAll: { suplementos: m } } });
+  assert.equal((await con({ rangos: [{ de: 0, hasta: 999999, porcentaje: 30 }] }).api('GET', '/buscar?q=colageno')).productos[0].precio, 19760);
+  assert.deepEqual((await con({ rangos: [] }).api('GET', '/buscar?q=colageno')).productos, []);
+  // Sin stock no aparece, y el índice viejo no muestra tiendas que ya no están.
+  assert.ok(!(await b('paleta')).productos.some(p => p.id === 50001));
+  const viejo = armar({ 'indicesRed/tiendas': { hechoEn: Date.now(), tiendas: JSON.stringify([['ven_valeria', '', ['perfumes']], ['ven_martin', '', ['suplementos']]]) } });
+  assert.deepEqual((await viejo.api('GET', '/buscar?q=colageno')).productos, []);
+  r = await b('perfume'); assert.ok(!r.productos.some(p => p.vendedor.nombre === 'Valeria')); assert.ok(!/35200|4250|porcentaje|ven_/.test(JSON.stringify(r.productos)));
+  r = await b('sosa'); assert.equal(r.sociedades[0].nombre, 'Pasos del Sur'); assert.equal(r.vendedores[0].nombre, 'Martín');
+  r = await b('2910000002'); assert.equal(r.sociedades.length, 1); assert.deepEqual(r.productos, []);
+});
+test('buscador: mientras escribe no guarda intereses', async () => {
+  const x = armar(); await conCliente(x);
+  await x.api('GET', '/buscar?q=perf&vivo=1', { uid: 'cli_ana' }); assert.equal(await x.bd.leer('interesesCliente/cli_ana'), null);
+  await x.api('GET', '/buscar?q=perfume', { uid: 'cli_ana' }); assert.ok((await x.bd.leer('interesesCliente/cli_ana')).palabras.perfume);
+});
+
+test('perfil.html y la red quedan iguales: nombre, foto, ciudad, márgenes y tiendas', async () => {
+  const x = armar(), autor = async () => (await x.api('GET', '/inicio')).publicaciones.find(p => p.autor.id === 'vdemolucia01').autor;
+  assert.equal((await autor()).nombre, 'Lucía');
+  await x.bd.guardar('usuarios/ven_lucia', { nombre: 'Luz', fotoPerfil: 'https://fotos.prueba/luz.jpg', ciudad: 'La Plata', provincia: 'Buenos Aires', configTiendaAll: { ...base['usuarios/ven_lucia'].configTiendaAll, suplementos: { rangos: [{ de: 0, hasta: 999999, porcentaje: 30 }] } } });
+  await x.bd.guardar('indicesRed/tiendas', { hechoEn: Date.now(), tiendas: '[["ven_lucia","",["calzados"]]]' });
+  const r = await x.api('POST', '/vendedor/sincronizar', { uid: 'ven_lucia', body: {} });
+  assert.equal(r.s, 200); assert.equal(r.perfil.nombre, 'Luz'); assert.ok(r.tiendas.some(t => t.id === 'suplementos' && t.activa)); assert.ok(!/porcentaje|whatsappRevendedor|ven_lucia/.test(r.texto));
+  const a = await autor(); assert.equal(a.nombre, 'Luz'); assert.equal(a.foto, 'https://fotos.prueba/luz.jpg'); assert.equal(a.ciudad, 'La Plata');
+  assert.equal((await x.api('GET', '/perfil/vdemolucia01')).perfil.nombre, 'Luz');
+  assert.equal((await x.api('GET', '/buscar?q=colageno')).productos[0].vendedor.nombre, 'Luz', 'la tienda nueva aparece enseguida');
+  for (const [uid, s] of [['cli_x', 403], [null, 401]]) assert.equal((await x.api('POST', '/vendedor/sincronizar', { uid, body: {} })).s, s);
+  // Sin llamar a sincronizar, la red también lo nota al mostrar la publicación.
+  const y = armar({ 'usuarios/ven_lucia': { ...base['usuarios/ven_lucia'], apellido: 'Nueva' } });
+  assert.equal((await y.api('GET', '/inicio')).publicaciones[0].autor.apellido, 'Nueva'); assert.equal((await y.bd.leer('perfilesPublicos/vdemolucia01')).apellido, 'Nueva');
+});
+test('mi ciudad usa la ciudad actual del vendedor', async () => {
+  const x = armar({ 'usuarios/ven_lucia': { ...base['usuarios/ven_lucia'], ciudad: 'La Plata', provincia: 'Buenos Aires' } }); await conCliente(x);
+  await x.api('POST', '/vendedor/sincronizar', { uid: 'ven_lucia', body: {} });
+  assert.ok(!(await x.api('GET', '/inicio?zona=ciudad', { uid: 'cli_ana' })).publicaciones.some(p => p.autor.id === 'vdemolucia01'));
+});
+test('stock: si se apaga mientras el cliente compra, no se vende', async () => {
+  const x = armar(); await conCliente(x); await x.api('GET', '/inicio');
+  await x.bd.guardar('configuracionGlobal/stockGlobal', { calzados: { 1: false } });
+  const r = await x.api('POST', '/comprar', { uid: 'cli_ana', body: compra() });
+  assert.equal(r.ok, false); assert.equal(r.sinStock, true);
+});

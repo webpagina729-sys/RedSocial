@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Importar catálogo</title>
+<style>
+  body{font:16px/1.55 system-ui,sans-serif;max-width:680px;margin:0 auto;padding:32px 18px;color:#16191d;background:#f4f6f9}
+  h1{font-size:25px;margin:0 0 8px}ol{padding-left:22px}.caja{background:#fff;border:1px solid #e1e5ea;border-radius:14px;padding:18px;margin:16px 0}
+  button{font:700 15px system-ui;border:0;border-radius:10px;background:#06f;color:#fff;min-height:46px;padding:0 20px;cursor:pointer}
+  table{width:100%;border-collapse:collapse;font-size:14.5px;margin:12px 0}td,th{padding:7px 6px;border-bottom:1px solid #e1e5ea;text-align:left}td:nth-child(n+2),th:nth-child(n+2){text-align:right}
+  .mal{background:#fdecec;color:#971720;border-radius:10px;padding:11px 14px}label b{display:block;margin-bottom:6px}input{font-size:15px;max-width:100%}
+</style>
+</head>
+<body>
+<h1>Importar el catálogo de Revende Ways</h1>
+<p>Lee los productos que están dentro de <b>tienda.html</b> y arma <b>catalogo.json</b>. Todo pasa en tu computadora: no se envía nada y no se modifica tu archivo.</p>
+<div class="caja"><label><b>1. Elegí tu tienda.html</b><input type="file" id="archivo" accept=".html,text/html"></label></div>
+<div class="caja" id="salida" hidden></div>
+<script>
+// Lista de tienda.html → categoría que usan los servicios de Revende Ways.
+const LISTAS = { PERFUMES_DATA: 'perfumes', CALZADOS_DATA: 'calzados', MAQUILLAJE_DATA: 'belleza_maquillaje', BAZAR_DATA: 'bazar_bazar', MELAMINA_DATA: 'bazar_melamina', JUGUETES_DATA: 'jugueteria_juguetes', PELUCHES_DATA: 'jugueteria_peluches', LIBRERIA_DATA: 'libreria', LENCERIA_DATA: 'lenceria', INDUMENTARIA_DATA: 'indumentaria', SUPLEMENTOS_DATA: 'suplementos', ELECTRONICOS_DATA: 'electronicos' };
+// Perfumes y calzados guardan solo el nombre de la imagen, relativo a la tienda.
+const BASE_IMAGENES = 'https://tutiendapropia.revendeways.shop/';
+
+// Lee una lista escrita en JavaScript SIN ejecutarla.
+function leerLista(t, i, constantes) {
+  const error = m => { throw new Error(m + ' (cerca de: ' + t.slice(Math.max(0, i - 30), i + 40).replace(/\s+/g, ' ') + ')'); };
+  const blanco = () => { for (;;) { const m = /^(\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/)/.exec(t.slice(i, i + 3000)); if (!m) return; i += m[0].length; } };
+  const texto = () => {
+    const c = t[i++]; let r = '';
+    while (i < t.length && t[i] !== c) {
+      if (t[i] === '\\') { const e = t[i + 1]; i += 2; if (e === 'u') { r += String.fromCharCode(parseInt(t.substr(i, 4), 16)); i += 4; } else r += ({ n: '\n', t: '\t', r: '\r' })[e] ?? e; } else r += t[i++];
+    }
+    i++; return r;
+  };
+  const clave = () => { const m = /^[\w$]+/.exec(t.slice(i, i + 80)) || error('Producto mal formado'); i += m[0].length; return m[0]; };
+  const simple = () => {
+    blanco(); const c = t[i];
+    if (c === '"' || c === "'" || c === '`') return texto();
+    if (c === '[') { i++; const l = []; for (;;) { blanco(); if (t[i] === ']') { i++; return l; } l.push(valor()); blanco(); if (t[i] === ',') i++; else if (t[i] !== ']') error('Lista mal formada'); } }
+    if (c === '{') { i++; const o = {}; for (;;) { blanco(); if (t[i] === '}') { i++; return o; } const k = /["']/.test(t[i]) ? texto() : clave(); blanco(); if (t[i] !== ':') error('Producto mal formado'); i++; o[k] = valor(); blanco(); if (t[i] === ',') i++; else if (t[i] !== '}') error('Producto mal formado'); } }
+    const n = /^-?\d+(\.\d+)?/.exec(t.slice(i, i + 40)); if (n) { i += n[0].length; return Number(n[0]); }
+    const p = /^[A-Za-z_$][\w$]*/.exec(t.slice(i, i + 80)); if (!p) error('No se entiende este valor');
+    i += p[0].length; if (p[0] === 'null' || p[0] === 'undefined') return null; if (p[0] === 'true' || p[0] === 'false') return p[0] === 'true';
+    if (!(p[0] in constantes)) error('No encontré la constante ' + p[0]); return constantes[p[0]];
+  };
+  const valor = () => { let v = simple(); for (;;) { blanco(); if (t[i] !== '+') return v; i++; v += simple(); } };
+  return valor();
+}
+function importar(t) {
+  const constantes = {}; for (const m of t.matchAll(/(?:const|let|var)\s+(\w+_REPO_BASE)\s*=\s*(["'`])(.*?)\2/g)) constantes[m[1]] = m[3];
+  const url = u => (!u ? '' : /^https:\/\//.test(u) ? u : BASE_IMAGENES + String(u).replace(/^\.?\//, ''));
+  const r = {}, avisos = [];
+  for (const [lista, cat] of Object.entries(LISTAS)) {
+    const m = new RegExp('(?:const|let|var)\\s+' + lista + '\\s*=\\s*(?=\\[)').exec(t);
+    if (!m) { avisos.push('No encontré la lista ' + lista); r[cat] = []; continue; }
+    const vistos = new Set();
+    r[cat] = leerLista(t, m.index + m[0].length, constantes).filter(Boolean).filter(p => {
+      if (!p.nombre || !(p.precio > 0)) { avisos.push(`${cat}: el producto ${p.id} no tiene nombre o precio y quedó afuera`); return false; }
+      if (vistos.has(p.id)) { avisos.push(`${cat}: el número ${p.id} está repetido; queda el primero`); return false; }
+      vistos.add(p.id); return true;
+    // Solo lo necesario para vender. El costo (precioCosto) NO se copia nunca.
+    }).map(p => Object.fromEntries(Object.entries({ id: p.id, nombre: p.nombre, imagen: url(p.imagen), imagenes: (p.imagenes || []).filter(Boolean).map(url), precio: p.precio, caracteristicas: [].concat(p.caracteristicas || []), info: p.info, momento: p.momento, talle: p.talle, talles: p.talles, colores: p.colores, variantes: p.variantes, subcategoria: p.subcategoria }).filter(([, v]) => v != null && v !== '' && !(Array.isArray(v) && !v.length))));
+  }
+  return { catalogo: r, avisos };
+}
+const caja = document.getElementById('salida');
+document.getElementById('archivo').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return; caja.hidden = false; caja.textContent = 'Leyendo...';
+  const poner = (et, tx, cl) => { const n = document.createElement(et); n.textContent = tx; if (cl) n.className = cl; caja.append(n); return n; };
+  try {
+    const { catalogo, avisos } = importar(await f.text()); const total = Object.values(catalogo).reduce((a, l) => a + l.length, 0);
+    caja.textContent = ''; if (!total) throw new Error('No encontré productos. ¿Es el tienda.html correcto?');
+    poner('b', `2. Encontré ${total.toLocaleString('es-AR')} productos`);
+    const tb = document.createElement('table'); for (const [c, l] of Object.entries(catalogo)) { const tr = tb.insertRow(); tr.insertCell().textContent = c; tr.insertCell().textContent = l.length; } caja.append(tb);
+    if (avisos.length) poner('p', avisos.slice(0, 15).join('. ') + (avisos.length > 15 ? `. Y ${avisos.length - 15} avisos más` : ''), 'mal');
+    const b = poner('button', 'Descargar catalogo.json'); b.onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(catalogo)], { type: 'application/json' })); a.download = 'catalogo.json'; a.click(); };
+    poner('p', '3. Reemplazá con ese archivo el que está en src/catalogo.json y volvé a desplegar. Ese archivo tiene tus precios mayoristas: el repositorio tiene que ser privado. Los precios, altas y bajas del día se siguen leyendo en vivo: solo hace falta repetir esto cuando agregues productos nuevos dentro de tienda.html.');
+  } catch (x) { caja.textContent = ''; poner('p', 'No se pudo leer el archivo: ' + x.message, 'mal'); }
+};
+</script>
+</body>
+</html>

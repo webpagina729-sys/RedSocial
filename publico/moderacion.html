@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>Moderación - Red social</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<main style="max-width:680px;margin:0 auto;padding:24px 16px">
+  <h1 class="titulo-pag">Publicaciones denunciadas</h1>
+  <form class="caja" id="f"><div class="campo"><label for="k">Clave de administración</label><input id="k" type="password" autocomplete="off" required></div><button class="btn azul">Ver denuncias</button><p class="sub" id="nota" style="margin-top:10px">No se guarda: se pide cada vez que abrís esta página.</p></form>
+  <div id="l"></div>
+</main>
+<script src="config.js"></script><script src="comun.js"></script>
+<script>
+(() => {
+  const { $, esc, imagen, aviso, toast, auth, C } = RED; let clave = '';
+  if (C.demo) $('#nota').textContent = 'En la demostración la clave es "demo".';
+  async function pedir(metodo, ruta, datos) {
+    await auth.listo;
+    const r = await (C.demo ? RED_DEMO.pedir : fetch)((C.demo ? 'https://demo.local' : C.api) + '/api' + ruta, { method: metodo, headers: { 'X-Panel-Admin-Key': clave, 'Content-Type': 'application/json' }, body: datos ? JSON.stringify(datos) : undefined });
+    const j = await r.json(); if (!j.ok) throw new Error(j.error); return j;
+  }
+  async function ver() {
+    const { denuncias } = await pedir('GET', '/admin/denuncias'); $('#f').hidden = true;
+    $('#l').innerHTML = denuncias.map(d => { const p = d.publicacion; return `<article class="caja"><b>${esc(p.autor.nombre)} ${esc(p.autor.apellido)}</b> <span class="chapa ${p.estado === 'activa' ? 'm' : 'r'}">${p.estado === 'activa' ? 'Visible' : 'Oculta'}</span><p class="sub">${d.motivos.length} ${d.motivos.length === 1 ? 'denuncia' : 'denuncias'}: ${esc([...new Set(d.motivos)].join(', '))}</p><p style="margin:10px 0;white-space:pre-line">${esc(p.texto)}</p>${p.fotos.map(f => `<img src="${imagen(f)}" alt="" style="width:110px;border-radius:10px;margin:0 6px 8px 0">`).join('')}<p class="sub">${esc(p.productos.map(x => x.nombre).join(', '))}</p><div class="acciones"><button class="btn claro" data-a="restaurar" data-id="${p.id}">Está bien, dejarla</button><button class="btn rojo" data-a="ocultar" data-id="${p.id}">Ocultar</button></div></article>`; }).join('') || '<div class="vacio"><h2>Sin denuncias pendientes</h2><p>Cuando alguien denuncie una publicación, aparece acá.</p></div>';
+  }
+  $('#f').onsubmit = async e => { e.preventDefault(); clave = $('#k').value; try { await ver(); } catch (x) { aviso('No se pudo entrar', x.message); } };
+  $('#l').onclick = async e => { const b = e.target.closest('[data-a]'); if (!b) return; b.disabled = true; try { await pedir('POST', '/admin/publicaciones/' + b.dataset.id, { accion: b.dataset.a }); toast('Listo'); await ver(); } catch (x) { b.disabled = false; aviso('No se pudo guardar', x.message); } };
+})();
+</script>
+</body>
+</html>
