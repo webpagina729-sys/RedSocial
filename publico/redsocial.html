@@ -441,7 +441,9 @@ if (window.RED_PAGINA === 'registro') {
   // Después de identificarse. "Iniciar sesión" solo deja pasar a quien ya se registró.
   async function seguir({ iniciando, nueva } = {}) {
     const r = await api('GET', '/cuenta');
-    if (r.esVendedor) return esDeVendedor();
+    // 🔧 CAMBIO: antes, a una cuenta de revendedor se la sacaba acá (esDeVendedor)
+    // sin dejarla usar la red como cliente. Ahora puede registrarse y usarla
+    // igual que cualquier cliente, además de seguir vendiendo desde perfil.html.
     if (r.cuenta) return volver();
     if (iniciando && !auth.tieneContrasena()) { await cerrar(nueva); throw new Error('Esa cuenta de Google todavía no está registrada. Tocá "Crear tu cuenta".'); }
     completar();
