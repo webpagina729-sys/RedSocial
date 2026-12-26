@@ -92,9 +92,9 @@ dialog.hoja[open] { display: flex; flex-direction: column; animation: subir .32s
 .lateral { display: block; }
 main { min-width: 0; } main:focus { outline: 0; }
 .banner-vender { background: var(--degrade); color: #fff; text-align: center; padding: 28px 16px calc(28px + env(safe-area-inset-bottom)); container-type: inline-size; }
-.banner-vender h2 { font-size: 19px; font-weight: 800; margin: 0 0 6px; }
+.banner-vender h2 { font-size: min(4.6cqw, 19px); font-weight: 800; margin: 0 0 6px; white-space: nowrap; }
 .banner-vender p { font-size: min(3.5cqw, 14.5px); opacity: .95; max-width: 560px; margin: 0 auto; white-space: nowrap; }
-@media (orientation: landscape) { .banner-vender .bv-salto { display: none; } .banner-vender p { max-width: none; white-space: nowrap; } }
+@media (orientation: landscape) { .banner-vender p { max-width: none; white-space: nowrap; } }
 @media (min-width: 1000px) {
   .marco { max-width: none; grid-template-columns: minmax(0, 600px) minmax(0, 1fr); padding: 22px 16px 40px; }
   .lateral > div { position: sticky; top: calc(var(--barra) + 22px); }
@@ -215,7 +215,7 @@ button.menu-yo { width: 100%; text-align: left; }
   <main id="vista" tabindex="-1"><div class="cargando"></div><div class="cargando"></div></main>
   <aside class="lateral"><div id="lateral"></div></aside>
 </div>
-<footer class="banner-vender"><h2>Wayshop, la red social de Revende Ways</h2><p>Descubrí emprendedores cerca tuyo, mirá lo que ofrecen<br class="bv-salto"> y comprá directo — todo en un solo lugar.</p></footer>
+<footer class="banner-vender"><h2>Wayshop, la red social que te conecta con lo que buscás.</h2><p>Detrás de cada compra hay alguien de tu ciudad.</p></footer>
 </template>
 <template id="pag-registro">
 <main class="hoja-registro" id="app">
