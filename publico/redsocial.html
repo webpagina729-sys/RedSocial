@@ -94,6 +94,8 @@ main { min-width: 0; } main:focus { outline: 0; }
 .banner-vender { background: var(--degrade); color: #fff; text-align: center; padding: 28px 16px calc(28px + env(safe-area-inset-bottom)); container-type: inline-size; }
 .banner-vender h2 { font-size: min(4.6cqw, 19px); font-weight: 800; margin: 0 0 6px; white-space: nowrap; }
 .banner-vender p { font-size: min(3.5cqw, 14.5px); opacity: .95; max-width: 560px; margin: 0 auto; white-space: nowrap; }
+.banner-vender .bv-legal { font-size: 11.5px; opacity: .8; text-align: left; max-width: 560px; margin: 14px auto 0; }
+.banner-vender .bv-legal a { color: #fff; }
 @media (orientation: landscape) { .banner-vender p { max-width: none; white-space: nowrap; } }
 @media (min-width: 1000px) {
   .marco { max-width: none; grid-template-columns: minmax(0, 600px) minmax(0, 1fr); padding: 22px 16px 40px; }
@@ -215,7 +217,7 @@ button.menu-yo { width: 100%; text-align: left; }
   <main id="vista" tabindex="-1"><div class="cargando"></div><div class="cargando"></div></main>
   <aside class="lateral"><div id="lateral"></div></aside>
 </div>
-<footer class="banner-vender"><h2>Wayshop, la red social que te conecta con lo que buscás.</h2><p>Detrás de cada compra hay alguien de tu ciudad.</p></footer>
+<footer class="banner-vender"><h2>Wayshop, la red social que te conecta con lo que buscás.</h2><p>Detrás de cada compra hay alguien de tu ciudad.</p><p class="bv-legal"><a href="https://terminosclientes.tuweb.workers.dev/" target="_blank" rel="noopener">Términos y privacidad</a> · <a href="https://revendeways.shop" target="_blank" rel="noopener">Quiero vender</a></p></footer>
 </template>
 <template id="pag-registro">
 <main class="hoja-registro" id="app">
@@ -992,7 +994,8 @@ if (window.RED_PAGINA === 'red') {
   // ═══════════ COLUMNA LATERAL Y RUTAS ═══════════
   async function lateral() {
     if (!yo.cuenta) { $('#lateral').innerHTML = `<section class="caja"><h2>Entrá para ver más</h2><p class="sub" style="margin:4px 0 14px;text-wrap:balance">Con tu cuenta podés buscar, ver perfiles y tiendas, y comprar. Si sos usuario de Revende Ways, vinculá tu cuenta iniciando sesión con el mismo correo y contraseña, o con Google.</p><div class="accesos">${accesos()}</div></section><section class="caja" style="margin-top:14px;border-color:var(--verde)"><h2>¿Todavía no tenés qué vender?</h2><p class="sub" style="margin:4px 0 14px">Registrate en Revende Ways y arrancá tu propio negocio independiente con nuestros productos.</p><img src="/revende.png" alt="Revende Ways — Elegí tu camino, emprendé a tu manera" style="width:100%;height:auto;display:block;margin:0 0 14px;"><a class="btn verde ancho" href="${esc(C.urlRevendeWays)}" target="_blank" rel="noopener">Quiero vender</a></section>`; return; }
-    try { const { vendedores } = await api('GET', '/vendedores'); $('#lateral').innerHTML = `${vendedores.length ? `<section class="caja"><h2>${vendedores[0].mismaCiudad ? 'Vendedores cerca tuyo' : 'Vendedores'}</h2><div class="lista" style="margin-top:8px">${vendedores.slice(0, 5).map(filaVendedor).join('')}</div></section>` : ''}<p class="sub" style="padding:0 4px"><a href="${esc(C.urlTerminos)}" target="_blank" rel="noopener">Términos y privacidad</a> · <a href="${esc(C.urlRevendeWays)}" target="_blank" rel="noopener">Quiero vender</a></p>`; } catch (_) {}
+    // 🔧 CAMBIO: "Términos y privacidad · Quiero vender" se movió al banner final (se ve siempre, no solo acá).
+    try { const { vendedores } = await api('GET', '/vendedores'); $('#lateral').innerHTML = vendedores.length ? `<section class="caja"><h2>${vendedores[0].mismaCiudad ? 'Vendedores cerca tuyo' : 'Vendedores'}</h2><div class="lista" style="margin-top:8px">${vendedores.slice(0, 5).map(filaVendedor).join('')}</div></section>` : ''; } catch (_) {}
   }
   let alPintar = null, turno = 0;
   async function rutear() {
