@@ -244,15 +244,23 @@ test('categorías creadas en el panel: nombre propio y filtro; las ocultas no ap
   assert.equal(l.find(c => c.id === 'mascotas').nombre, 'Mascotas y más'); assert.equal(l.find(c => c.id === 'bazar').nombre, 'Hogar'); assert.ok(!l.some(c => c.id === 'libreria'));
 });
 
-test('la red es para clientes: un vendedor no se registra, no compra ni publica como cliente', async () => {
+test('un vendedor también puede registrarse y usar la red como cliente, además de seguir vendiendo desde perfil.html', async () => {
   const x = armar();
   const a = await x.api('POST', '/cuenta', { uid: 'ven_lucia', body: alta });
-  assert.equal(a.s, 403); assert.equal(a.esVendedor, true); assert.match(a.error, /cuenta es de vendedor/);
-  for (const [m, r, body] of [['POST', '/comprar', compra()], ['POST', '/publicaciones', { texto: 'hola' }], ['GET', '/mis-pedidos'], ['POST', '/denuncias', { publicacion: PUB_COMBO }], ['POST', '/bloqueos', {}]]) assert.equal((await x.api(m, r, { uid: 'ven_lucia', body })).s, 403, r);
-  // Reconoce por el correo a quien entra a Revende Ways solo con su código.
+  assert.equal(a.s, 200, a.error); assert.equal(a.esVendedor, true); assert.ok(a.cuenta);
+  // Ya registrada como cliente, /cuenta sigue mostrando las dos cosas.
+  const v = await x.api('GET', '/cuenta', { uid: 'ven_lucia' });
+  assert.equal(v.esVendedor, true); assert.ok(v.cuenta);
+  // Puede comprarle a otro vendedor (no a sí misma), publicar como cliente, ver sus pedidos, denunciar y bloquear.
+  const b = compra({ vendedor: 'vdemodiego01', tienda: 'indumentaria', cat: 'indumentaria', id: 68001, seleccion: { molderia: 'mujer', talle: 'XS', color: 'Blanco' } });
+  const PUB_MARTIN = Object.keys(base).find(k => k.startsWith('publicaciones/') && base[k].uid === 'ven_martin').split('/')[1];
+  for (const [m, r, body] of [['POST', '/comprar', b], ['POST', '/publicaciones', { texto: 'hola, soy clienta también' }], ['GET', '/mis-pedidos'], ['POST', '/denuncias', { publicacion: PUB_MARTIN }], ['POST', '/bloqueos', { perfil: 'vdemomartin1' }]]) assert.equal((await x.api(m, r, { uid: 'ven_lucia', body })).s, 200, r);
+  // Sigue sin poder comprarse a sí misma.
+  assert.equal((await x.api('POST', '/comprar', { uid: 'ven_lucia', body: compra() })).s, 400);
+  // Reconoce por el correo a quien entra a Revende Ways solo con su código: también puede registrarse como cliente.
   const y = armar({}, { verificarToken: async () => ({ uid: 'otro', email: 'Demo@ejemplo.com' }) });
-  assert.equal((await y.api('POST', '/cuenta', { uid: 'otro', body: alta })).s, 403);
-  // Desde perfil.html sigue publicando.
+  assert.equal((await y.api('POST', '/cuenta', { uid: 'otro', body: alta })).s, 200);
+  // Desde perfil.html sigue publicando como vendedora, sin que se mezcle con su actividad de clienta.
   assert.equal((await x.api('POST', '/publicaciones', { uid: 'ven_lucia', body: { como: 'vendedor', tipo: 'productos', tienda: 'calzados', productos: [{ cat: 'calzados', id: 1 }], texto: 'x' } })).s, 200);
 });
 test('sin sesión solo se ve el inicio', async () => {
