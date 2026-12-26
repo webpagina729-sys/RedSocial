@@ -37,12 +37,16 @@
     if (await aviso('Esta cuenta es de vendedor', 'Publicá y administrá tus ventas desde tu perfil en Revende Ways. Para usar la red como cliente, registrate con otro correo.', { aceptar: 'Ir a Revende Ways', cancelar: 'Cerrar' })) location.href = C.urlRevendeWays;
   }
   // Después de identificarse. "Iniciar sesión" solo deja pasar a quien ya se registró.
+  let datosVendedorPendiente = null; // 🔧 NUEVO: ver seguir()/completar()/envio()
   async function seguir({ iniciando, nueva } = {}) {
     const r = await api('GET', '/cuenta');
     // 🔧 CAMBIO: antes, a una cuenta de revendedor se la sacaba acá (esDeVendedor)
     // sin dejarla usar la red como cliente. Ahora puede registrarse y usarla
     // igual que cualquier cliente, además de seguir vendiendo desde perfil.html.
     if (r.cuenta) return volver();
+    // 🔧 NUEVO: si ya es revendedora de Revende Ways, se usan sus datos ya
+    // cargados ahí para no pedírselos de nuevo en el registro.
+    datosVendedorPendiente = r.datosVendedor || null;
     if (iniciando && !auth.tieneContrasena()) { await cerrar(nueva); throw new Error('Esa cuenta de Google todavía no está registrada. Tocá "Crear tu cuenta".'); }
     completar();
   }
@@ -86,9 +90,12 @@
   // Se identificó, pero le faltan los datos del registro
   function completar() {
     document.title = 'Completá tus datos - Revende Ways';
-    const [n = '', ...a] = (auth.usuario.displayName || '').split(' '), falta = !auth.tieneContrasena();
+    const dv = datosVendedorPendiente;
+    const [n0 = '', ...a0] = (auth.usuario.displayName || '').split(' ');
+    // 🔧 NUEVO: si hay datos de vendedora, se usan como valor inicial del formulario.
+    const n = (dv && dv.nombre) || n0, ap = (dv && dv.apellido) || a0.join(' '), wa = (dv && dv.whatsapp) || '', falta = !auth.tieneContrasena();
     paso.innerHTML = `<h1>Completá tus datos</h1><p class="sub" style="font-size:15px">Falta poco. Son los datos que necesita el vendedor para tu pedido.</p>
-      <div class="caja"><div id="error" class="error" role="alert" hidden></div><form novalidate><div class="dos">${campo('nombre', n, { marcar: false })}${campo('apellido', a.join(' '), { marcar: false })}</div>${campo('whatsapp', '', { marcar: false })}<p class="ayuda" style="margin:-8px 0 14px">Código de área y número, sin 0 ni 15.</p>
+      <div class="caja"><div id="error" class="error" role="alert" hidden></div><form novalidate><div class="dos">${campo('nombre', n, { marcar: false })}${campo('apellido', ap, { marcar: false })}</div>${campo('whatsapp', wa, { marcar: false })}<p class="ayuda" style="margin:-8px 0 14px">Código de área y número, sin 0 ni 15.</p>
       ${falta ? clave('contrasena', 'Crear contraseña') + '<p class="ayuda" style="margin:-8px 0 14px">Al menos 8 caracteres. Te permite entrar aunque no tengas Google a mano.</p>' : ''}${legales}<button class="btn azul ancho">Continuar</button></form></div><p style="text-align:center"><button class="texto-btn" id="salir" type="button">Usar otra cuenta</button></p>`;
     $('#salir').onclick = async () => { await cerrar(); ingreso('entrar'); };
     $('form').onsubmit = e => {
@@ -104,8 +111,9 @@
   // Último paso, se puede dejar para después
   function envio() {
     document.title = 'Datos de envío - Revende Ways';
+    const dv = datosVendedorPendiente; // 🔧 NUEVO: precompleta con el domicilio ya cargado en Revende Ways
     paso.innerHTML = `<h1>¡Tu cuenta está lista!</h1><p class="sub" style="font-size:15px">Cargá tus datos de envío ahora y tus pedidos se completan solos. Con tu ciudad también te mostramos vendedores cercanos.</p>
-      <div class="caja"><div id="error" class="error" role="alert" hidden></div><form novalidate>${campo('direccion')}${campo('direccionAlternativa')}${campo('provincia')}${campo('ciudad')}${campo('codigoPostal')}<button class="btn azul ancho">Guardar y entrar</button></form></div><p style="text-align:center"><button class="texto-btn" id="despues" type="button">Completar más tarde</button></p>`;
+      <div class="caja"><div id="error" class="error" role="alert" hidden></div><form novalidate>${campo('direccion', dv ? dv.direccion : '')}${campo('direccionAlternativa')}${campo('provincia', dv ? dv.provincia : '')}${campo('ciudad', dv ? dv.ciudad : '')}${campo('codigoPostal')}<button class="btn azul ancho">Guardar y entrar</button></form></div><p style="text-align:center"><button class="texto-btn" id="despues" type="button">Completar más tarde</button></p>`;
     activarCiudad(paso); scrollTo(0, 0);
     $('#despues').onclick = volver;
     $('form').onsubmit = e => { e.preventDefault(); if (!revisar(e.target)) return error('Completá los campos marcados, o elegí "Completar más tarde".'); ocupado($('button.azul', e.target), async () => { await api('PATCH', '/cuenta', leerForm(e.target)); volver(); }); };
