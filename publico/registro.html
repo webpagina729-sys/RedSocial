@@ -48,7 +48,7 @@
   function ingreso(modo) {
     const alta = modo === 'alta';
     document.title = (alta ? 'Crear tu cuenta' : 'Iniciar sesión') + ' - Revende Ways';
-    paso.innerHTML = `<h1>${alta ? 'Creá tu cuenta' : 'Iniciá sesión'}</h1><p class="sub" style="font-size:15px">${alta ? 'Comprales a vendedores de tu ciudad y guardá tus datos de envío una sola vez.' : 'Entrá con la cuenta que ya registraste para comprar, publicar y ver tus pedidos.'}</p>
+    paso.innerHTML = `<h1>${alta ? 'Creá tu cuenta' : 'Iniciá sesión'}</h1><p class="sub" style="font-size:15px">${alta ? 'Comprales a vendedores de tu ciudad y guardá tus datos de envío una sola vez.' : 'Entrá creando un cuenta nueva para comprar o vender. Si sos usuario de Revende Ways podes vincular tu cuenta Google o con tu mismo correo y contraseña si te registraste manualmente.'}</p>
       <div class="caja"><div id="error" class="error" role="alert" hidden></div>
       <button class="btn borde ancho" id="google" type="button">${G} Continuar con Google</button><div class="o">o con tu correo</div>
       <form novalidate>${alta ? `<div class="dos">${campo('nombre', '', { marcar: false })}${campo('apellido', '', { marcar: false })}</div>${campo('whatsapp', '', { marcar: false })}<p class="ayuda" style="margin:-8px 0 14px">Código de área y número, sin 0 ni 15. Lo usa el vendedor para coordinar tu pedido.</p>` : ''}
