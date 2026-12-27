@@ -17,10 +17,11 @@ Plataforma aparte, conectada a los vendedores, precios, stock, combos, sociedade
 | `publico/comun.js`, `publico/estilos.css` | Funciones y diseño de `moderacion.html` y `perfil-ejemplo.html` (`redsocial.html` tiene su propia copia adentro) |
 | `publico/demo.js` | Modo demostración. Se genera con `npm run demo`; no editar a mano |
 | `src/index.js`, `src/redsocial_worker.js` | Servidor (Cloudflare Worker) |
-| `src/catalogo.json` | Catálogo. Viene vacío; se arma con el importador |
+| `src/catalogo.json` | Catálogo de respaldo. El servidor lee el catálogo de `tienda.html` solo, cada 30 minutos; este archivo se usa únicamente si nunca pudo leerlo |
+| `src/catalogo_tienda.js` | Lee los productos de `tienda.html` sin ejecutarlo y sin copiar el costo. Lo usan el servidor y el importador |
 | `src/demo.js`, `src/demo_datos.js` | Datos inventados de la demostración y de las pruebas |
 | `herramientas/importar-catalogo.html` | Arma `catalogo.json` a partir de `tienda.html` |
-| `pruebas/servidor.test.js` | 32 pruebas del servidor: `npm test` |
+| `pruebas/servidor.test.js` | 42 pruebas del servidor: `npm test` |
 | `herramientas/unificar.mjs` | Renueva la demostración que va dentro de `redsocial.html`. Se corre con `npm run unico` cada vez que cambia algo en `src/` |
 | `unico/redsocialworker.js` | El Worker en un solo archivo, por si se pega a mano en Cloudflare. Se genera con `npm run unico` |
 | `PROMPT_DESARROLLADOR.md` | Pedido completo para conectar `perfil.html`, con diagnóstico previo |
@@ -39,8 +40,8 @@ Abrí la dirección que muestra la consola. En `redsocial.html?pagina=registro` 
 
 ## Pasar a modo real
 
-1. **Catálogo.** Abrí `herramientas/importar-catalogo.html` con doble clic, elegí tu `tienda.html` y guardá el resultado en `src/catalogo.json`. Tiene que decir 1.780 productos, o más si agregaste.
-2. **Firebase.** En `publico/config.js` copiá el bloque `firebaseConfig` de `perfil.html` y poné `demo: false`. En `wrangler.toml` poné el mismo `projectId` en `FIREBASE_PROJECT_ID`.
+1. **Catálogo.** Es automático: el servidor lee `https://revendeways.shop/tienda.html` cada 30 minutos y guarda una copia en R2 (`sistema/catalogo-base.json`, que no se puede descargar). Si se cae, sigue con la última copia. `herramientas/importar-catalogo.html` queda solo para armar `src/catalogo.json` a mano, como respaldo.
+2. **Firebase.** Ya está: `publico/config.js` tiene el `firebaseConfig` de `perfil.html` con `demo: false`, y `wrangler.toml` tiene `FIREBASE_PROJECT_ID = "revende-weys"`.
 3. **Dominio autorizado.** En Firebase, Authentication, Configuración, Dominios autorizados: agregá el dominio de la red. Verificá que estén activos los ingresos con Google y con correo y contraseña.
 4. **Fotos.** `npx wrangler r2 bucket create red-social-fotos`
 5. **Secretos.** Nunca van en archivos:
@@ -51,7 +52,7 @@ Abrí la dirección que muestra la consola. En `redsocial.html?pagina=registro` 
    ```
    `FIREBASE_SERVICE_ACCOUNT_KEY` es el JSON completo de la cuenta de servicio. Las otras dos son claves largas que inventás vos.
 6. **Publicar.** `npm run deploy`. Corre las pruebas antes; si una falla, no publica.
-7. **Dirección.** El Worker se llama `redsocialworker` y queda en `https://redsocialworker.tuweb.workers.dev`. Si más adelante usás un subdominio propio, cambialo también en `api` de `publico/config.js`.
+7. **Dirección.** El Worker se llama `redsocialworker` (`https://redsocialworker.tuweb.workers.dev`) y también responde en `https://wayshop.revendeways.shop`. Los enlaces para compartir siempre usan `wayshop.revendeways.shop`: `/p/<publicación>` y `/t/<vendedor>/<tienda>`. Por eso `wrangler.toml` incluye `/p/*` y `/t/*` en `run_worker_first`.
 8. **Control.** `/api/salud` dice qué falta configurar, sin mostrar claves.
 
 No abras la red al público hasta terminar las etapas 1 a 3 de `PLAN_INTEGRACION.md`.
@@ -59,7 +60,7 @@ No abras la red al público hasta terminar las etapas 1 a 3 de `PLAN_INTEGRACION
 ## Qué lee y qué escribe
 
 - **Solo lee:** `usuarios`, sus combos, sociedades, stock, variantes y tiendas inhabilitadas, más el catálogo y los precios en vivo.
-- **Escribe en colecciones nuevas:** `usuarioswayshop` (clientes; antes `clientesRed`, que se sigue leyendo para no perder cuentas viejas), `vinculosRed`, `perfilesPublicos`, `publicaciones`, `pedidosRed`, `clavesRed`, `calificaciones`, `interesesCliente`, `denuncias`, `limitesRed`, `indicesRed`, `interaccionesRed`.
+- **Escribe en colecciones nuevas:** `usuarioswayshop` (clientes; antes `clientesRed`, que se sigue leyendo para no perder cuentas viejas), `vinculosRed`, `perfilesPublicos`, `publicaciones`, `pedidosRed`, `clavesRed`, `calificaciones`, `interesesCliente`, `denuncias`, `limitesRed`, `indicesRed`, `interaccionesRed`, `meGustaRed`, `comentariosRed`, `denunciasComentario`, `guardadosRed`, `consultasRed`.
 - **Los pedidos** los guarda `workerwebcliente`, igual que los de `tienda.html`.
 - **El navegador nunca recibe** precio mayorista, margen, código de vendedor, correo, CUIT ni dirección de otra persona. El WhatsApp del vendedor aparece recién al confirmar una compra.
 
@@ -67,12 +68,18 @@ No abras la red al público hasta terminar las etapas 1 a 3 de `PLAN_INTEGRACION
 
 | | Sin sesión | Cliente registrado | Vendedor de Revende Ways |
 | --- | --- | --- | --- |
-| Ver el inicio | Sí | Sí | Sí |
+| Ver el inicio, y una publicación o tienda que le compartieron | Sí | Sí | Sí |
 | Buscar, ver perfiles, tiendas y sociedades | No | Sí | Sí |
-| Comprar, publicar, calificar, denunciar | No | Sí | Sí, si además crea su cuenta de cliente con la misma cuenta (nunca a sí mismo) |
-| Publicar combos, promociones y productos | No | No | Sí, desde `perfil.html` |
+| Comprar, consultar o vender productos propios, me gusta, comentar, guardar, calificar, denunciar | No (le pide registrarse) | Sí | Sí, si además crea su cuenta de cliente con la misma cuenta (nunca a sí mismo) |
+| Publicar productos de su tienda de Revende Ways | No | No | Sí, desde `perfil.html` o desde la red |
 
 Estas reglas se cumplen en el servidor, no solo en la pantalla.
+
+## Cómo se compra
+
+- **Productos de Revende Ways:** como `tienda.html`, sin carrito. Se elige la variante, se registra el pedido en Revende Ways (aparece en el panel y en las ganancias del vendedor) y se abre el WhatsApp del vendedor. Con "Seleccionar" se compran varios de la misma publicación en un solo pedido.
+- **Productos propios** (de cualquier usuario de Wayshop): vista previa con fotos, características y variantes. "Comprar por WhatsApp" abre el chat de quien publicó con un mensaje armado: solo el nombre de quien compra, los productos, la variante, la cantidad, el total y el enlace. El número nunca se muestra en la página.
+- **Publicaciones al día:** el precio, el stock, el nombre, la foto y las características de los productos de Revende Ways se leen en el momento; los cambios se ven en menos de 1 minuto.
 
 ## Cómo busca
 
