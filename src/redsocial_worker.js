@@ -1325,6 +1325,7 @@ function crearApp(deps) {
     memo.borrar('recientes');
     return { eliminada: true };
   });
+  // ── Catálogo: agregar, marcar sin stock o quitar productos de una publicación ──
   const REF = /^(p:[a-z0-9]{4,16}|r:[\w-]{1,60}:\d{1,12})$/;
   const refDe = x => (x.pid ? 'p:' + x.pid : `r:${x.cat}:${Number(x.id)}`);
   async function guardarPub(id, cambios) { await bd.guardar('publicaciones/' + id, cambios); memo.borrar('recientes'); memo.borrar('pub:' + id); }
@@ -1378,6 +1379,7 @@ function crearApp(deps) {
     return { publicacion: await hidratar({ ...pub, [campo]: l }) };
   });
 
+  // ── Comprar un producto propio: mensaje directo al WhatsApp de quien publicó ──
   const DOMINIO_RED = env.DOMINIO || 'https://wayshop.revendeways.shop';
   const primerNombre = s => (limpio(s, 40).split(/\s+/)[0] || '');
   ruta('POST', '/consultar', async ({ req, fondo }) => {
@@ -1416,6 +1418,7 @@ function crearApp(deps) {
     return { whatsapp: `https://wa.me/${tel}?text=${encodeURIComponent(msg)}` };
   });
 
+  // ── Catálogo del vendedor: todos los productos de sus publicaciones ──
   ruta('GET', '/perfil/:id/catalogo', async ({ req, p }) => {
     const v = await visitante(req), pf = await perfilPorId(p.id);
     if (!pf) falla(404, 'No encontramos este perfil');
@@ -1430,6 +1433,7 @@ function crearApp(deps) {
     return { productos: productos.slice(0, 200) };
   });
 
+  // ── Guardados ──
   const idGuardado = (uid, pub, ref) => `guardadosRed/${uid}_${pub}_${ref.replace(/:/g, '-')}`;
   ruta('POST', '/guardados', async ({ req }) => {
     const v = await miembro(req), b = await cuerpo(req), ref = String(b.ref || '');
@@ -1456,6 +1460,7 @@ function crearApp(deps) {
     return { productos };
   });
 
+  // ── Me gusta ──
   async function perfilQueActua(v, pub) {
     if (pub && v.s && pub.uid === v.s.uid && pub.autorTipo === 'vendedor') return pub.autorId;
     if (v.c) return v.c.perfilId;
@@ -1542,6 +1547,7 @@ function crearApp(deps) {
   ruta('GET', '/vendedor/productos', async ({ req, q }) => {
     const { s, u } = await vendedor(req);
     const ctx = await contexto(), t = q.get('tienda'), texto = limpio(q.get('q') || '', 80), ts = tokens(texto);
+    // Números sueltos (un talle, una medida): se buscan en las opciones del producto.
     const nums = clave(texto).split(' ').filter(x => /^\d{1,4}$/.test(x));
     if (!(await tiendasDe(s.uid, u)).some(x => x.id === t && x.activa)) falla(400, 'Primero configurá los márgenes de esta tienda en Revende Ways');
     const l = [];
@@ -1564,6 +1570,7 @@ function crearApp(deps) {
     const ini = Math.max(0, num(q.get('desde')));
     return { productos: l.slice(ini, ini + 40), total: l.length, siguiente: ini + 40 < l.length ? ini + 40 : null };
   });
+  // Variantes de un producto de Revende Ways, para mostrarlas al publicar (Talles, Colores, Tamaños...).
   function gruposDeOpciones(op) {
     const g = [];
     const talles = [...new Set([...op.talles, ...Object.values(op.molderia || {}).flat()])];
@@ -1573,6 +1580,7 @@ function crearApp(deps) {
     if (op.variantes.length && !op.lineas.length) g.push({ nombre: 'Variantes', opciones: op.variantes });
     return g.map(x => ({ nombre: x.nombre, opciones: x.opciones.map(String).slice(0, 40) }));
   }
+  // perfil.html lo llama al abrir y después de guardar: datos, foto, ciudad, márgenes, combos y tiendas quedan al día sin esperar.
   ruta('POST', '/vendedor/sincronizar', async ({ req }) => {
     const s = await sesion(req);
     memo.borrar('u:' + s.uid); memo.borrar('alDia:' + s.uid); memo.borrar('bajas'); memo.borrar('ctx');
@@ -1604,6 +1612,7 @@ function crearApp(deps) {
     return { perfil: tarjeta(pf), activo: !!pf.activo, ubicacion: pf.telefonoUbic ? 'telefono' : 'domicilio' };
   });
 
+  // ── Compra ───────────────────────────────────────────────────
   ruta('GET', '/costos', async () => ({ retiro: COSTO_RETIRO, domicilio: COSTO_DOMICILIO }));
   ruta('POST', '/comprar', async ({ req, fondo }) => {
     const { s, c, ruta: rutaCliente } = await cliente(req), b = await cuerpo(req);
@@ -1618,6 +1627,7 @@ function crearApp(deps) {
       falla(409, 'Este pedido ya se está procesando. Miralo en "Mis pedidos" antes de volver a intentar.', { verPedidos: true });
     }
 
+    // 1) Qué se compra, con precio calculado acá (nunca se confía en el navegador)
     const pub = b.publicacion ? await pubPorId(b.publicacion) : null;
     if (b.publicacion && (!pub || pub.estado !== 'activa')) falla(404, 'Esta publicación ya no está disponible');
     const esCombo = !!(pub && b.combo);
@@ -1636,6 +1646,7 @@ function crearApp(deps) {
       if (pub.tipo !== 'combo') falla(400, 'Esta publicación no es un combo');
       const vivo = await bd.leer(`usuarios/${pub.uid}/combos/${pub.combo.id}`);
       if (!vivo || vivo.activo === false) falla(409, 'Este combo ya no está disponible');
+      // Se compran los productos que el combo tiene hoy (los mismos que muestra la publicación).
       let delCombo = pub.productos;
       if (Array.isArray(vivo.productos) && vivo.productos.length && vivo.productos.map(x => Number(x.id)).sort().join() !== pub.productos.map(x => Number(x.id)).sort().join()) {
         delCombo = vivo.productos.map(x => { const e = buscarEnTienda(ctx, tiendaId, x.id, x.nombre); if (!e || !e.prod) falla(409, 'Este combo ya no está disponible'); return { cat: e.cat, id: Number(e.prod.id) }; });
@@ -1656,6 +1667,7 @@ function crearApp(deps) {
         renglones.push({ ...x, precio, cantidad: 1, comboRealId: pub.combo.id });
       });
     } else {
+      // Un producto, o varios seleccionados de la misma publicación ("Comprar seleccionados").
       const items = Array.isArray(b.items) && b.items.length ? b.items.slice(0, 20) : [{ cat: b.cat, id: b.id, seleccion: b.seleccion, cantidad: b.cantidad }];
       if (Array.isArray(b.items) && b.items.length && !pub) falla(400, 'Elegí los productos desde una publicación');
       const vistos = new Set();
@@ -1678,6 +1690,7 @@ function crearApp(deps) {
     const total = subtotal + costoEntrega;
     if (!vacio(b.totalVisto) && num(b.totalVisto) !== total) falla(409, 'El precio cambió mientras comprabas. Revisá el nuevo total antes de confirmar.', { cambioPrecio: true, total });
 
+    // 2) Datos de envío
     const envio = { ...c, ...(await leerDatosCliente(b.envio || {})) };
     const falta = faltantes(envio).map(x => x.nombre);
     if (falta.length) falla(400, 'Completá los campos obligatorios (*): ' + falta.join(', '), { faltan: faltantes(envio) });
@@ -1688,6 +1701,7 @@ function crearApp(deps) {
       await bd.guardar(rutaCliente, g); await publicarFichaCliente(c.perfilId, s.uid, { ...c, ...g });
     }
 
+    // 3) Reserva de la clave: si el cliente toca dos veces, sale un solo pedido
     const idRed = idReciente();
     if (!(await bd.crear(`clavesRed/${s.uid}_${claveCompra}`, { pedido: idRed, creadoEn: Date.now() }))) falla(409, 'Este pedido ya se está procesando', { verPedidos: true });
     const registro = { clienteUid: s.uid, clientePerfil: c.perfilId, clienteNombre: `${envio.nombre} ${envio.apellido}`, vendedorUid: pf.uid, vendedorPerfil: pf.id, publicacion: pub ? pub.id : '',
@@ -1695,6 +1709,7 @@ function crearApp(deps) {
       subtotal, costoEntrega, total, entrega, estado: 'procesando', creadoEn: Date.now() };
     await bd.guardar('pedidosRed/' + idRed, registro);
 
+    // 4) Pedido en Revende Ways: mismo formato que tienda.html
     const ahora = new Date();
     const fecha = ahora.toLocaleDateString('es-AR', { timeZone: ZONA }), hora = ahora.toLocaleTimeString('es-AR', { timeZone: ZONA, hour: '2-digit', minute: '2-digit' });
     const payload = {
@@ -1732,6 +1747,9 @@ function crearApp(deps) {
     return `https://wa.me/${whatsappAR(u.whatsappRevendedor || u.telefono)}?text=${encodeURIComponent(msg)}`;
   }
 
+  // ── Pedidos, entrega y calificación ──────────────────────────
+  // En Revende Ways, "entregado" significa que el vendedor APROBÓ el pedido.
+  // Por eso la entrega real al cliente se guarda acá, en pedidosRed.entregadoEn.
   const rutaPedidoRW = d => `usuarios/${d.vendedorUid}/pedidos/${d.pedidoId}`;
   async function situacion(d, leido) {
     if (d.estado !== 'enviado') return d.estado;
@@ -1784,6 +1802,7 @@ function crearApp(deps) {
     return { calificado: n };
   });
 
+  // ── Recomendaciones ──────────────────────────────────────────
   ruta('GET', '/recomendados', async ({ req }) => {
     const { s, c } = await cliente(req);
     const i = (await bd.leer('interesesCliente/' + s.uid)) || {};
@@ -1816,6 +1835,7 @@ function crearApp(deps) {
     return { ok: true };
   });
 
+  // ── Denuncias, bloqueos y moderación ─────────────────────────
   ruta('POST', '/denuncias', async ({ req }) => {
     const { s } = await cliente(req), b = await cuerpo(req), pub = await pubPorId(b.publicacion);
     if (!pub || pub.estado === 'eliminada') falla(404, 'Esta publicación ya no existe');
@@ -1842,6 +1862,7 @@ function crearApp(deps) {
     for (let i = 0; i < real.length; i++) dif |= real.charCodeAt(i) ^ (k.charCodeAt(i) || 0);
     if (!real || dif) falla(403, 'No autorizado');
   }
+  // Categorías para los filtros: las de siempre, menos las ocultas, más las creadas en el panel.
   ruta('GET', '/categorias', async () => {
     const ctx = await contexto();
     return { categorias: ['perfumes', 'calzados', 'belleza', 'indumentaria', 'lenceria', 'bazar', 'jugueteria', 'libreria', 'suplementos', 'electronicos', ...ctx.extras]
@@ -1866,6 +1887,7 @@ function crearApp(deps) {
     return { ok: true };
   });
 
+  // ═════════════════════════════════════════════════════════════
   async function atender(req, esperar) {
     const url = new URL(req.url);
     const fondo = p => { const q = Promise.resolve(p).catch(e => console.error('fondo:', e && e.message)); if (esperar) esperar(q); return q; };
@@ -1894,12 +1916,14 @@ function crearApp(deps) {
       return json({ ok: false, error: 'Tuvimos un problema. Intentá de nuevo en unos segundos.' }, 500);
     }
   }
+  // ── Compartir ────────────────────────────────────────────────
   const pesosAR = n => '$' + Math.round(num(n)).toLocaleString('es-AR');
   const fotoAbsoluta = (u, origen) => (!u ? '' : /^https:\/\//.test(u) ? u : String(u).startsWith('/fotos/') ? origen + u : '');
   async function imagenesDePublicacion(pub) {
     const h = await hidratar(pub, null);
     return [...(h.productos || []).map(x => x.imagen), ...(h.propios || []).flatMap(x => x.fotos || []), ...(h.fotos || [])].filter(Boolean);
   }
+  // Vista previa (etiquetas og:) para WhatsApp, Facebook e Instagram de /p/:id y /t/:vendedor/:tienda.
   async function vistaPrevia(camino, origen) {
     let m = /^\/p\/([\w-]{6,60})$/.exec(camino);
     if (m) {
@@ -1921,6 +1945,9 @@ function crearApp(deps) {
     }
     return null;
   }
+  // Imagen de una publicación o de un vendedor, con permiso para dibujarla en la
+  // historia de Instagram. Solo sirve imágenes que ya son de esa publicación o perfil:
+  // no se puede usar para traer cualquier dirección.
   ruta('GET', '/imagen', async ({ q }) => {
     let u = '';
     if (q.get('pub')) { const pub = await pubPorId(q.get('pub')); if (pub && pub.estado === 'activa') u = (await imagenesDePublicacion(pub))[Math.max(0, Math.min(8, num(q.get('i'))))] || ''; }
@@ -1941,6 +1968,9 @@ function crearApp(deps) {
   return { atender, vistaPrevia };
 }
 
+// ═══════════════════════════════════════════════════════════════
+// BASE DE DATOS EN MEMORIA (modo demostración y pruebas)
+// ═══════════════════════════════════════════════════════════════
 function bdMemoria(inicial = {}, alCambiar = () => {}) {
   const d = new Map(Object.entries(inicial));
   const copia = v => (v === undefined ? null : structuredClone(v));
@@ -1960,6 +1990,9 @@ function bdMemoria(inicial = {}, alCambiar = () => {}) {
   };
 }
 
+// ═══════════════════════════════════════════════════════════════
+// FIRESTORE (REST con la cuenta de servicio, igual que los demás Workers)
+// ═══════════════════════════════════════════════════════════════
 const b64u = s => btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
 
@@ -2043,6 +2076,7 @@ function bdFirestore(env) {
   };
 }
 
+// ── Verificación de la sesión de Firebase ────────────────────────
 function verificadorFirebase(env) {
   let llaves = null, vence = 0;
   async function traer() {
@@ -2067,6 +2101,7 @@ function verificadorFirebase(env) {
   };
 }
 
+// ── Conexión con los Workers existentes de Revende Ways ──────────
 function dependencias(env, catalogo) {
   const URLS = {
     precios: env.URL_PRECIOS || 'https://preciosmayoristasrevendedores.tuweb.workers.dev',
@@ -2078,10 +2113,15 @@ function dependencias(env, catalogo) {
     const r = new Request(URLS[w] + camino, { ...init, signal: AbortSignal.timeout(12000) });
     return ligas[w] ? ligas[w].fetch(r) : fetch(r);
   };
+  // Para cuando /api/products deje de ser público (ver PLAN_INTEGRACION.md).
   const credencial = env.CLAVE_PRECIOS ? { headers: { 'X-Servicio-Key': env.CLAVE_PRECIOS } } : {};
   const leer = async (w, c) => { const r = await llamar(w, c, credencial); if (!r.ok) throw new Error(`${w}${c} respondió ${r.status}`); return r.json(); };
   return {
     env, bd: bdFirestore(env), verificarToken: verificadorFirebase(env),
+    // Catálogo base: se lee de tienda.html (cada 30 minutos, ver contexto()), con el
+    // mismo método que herramientas/importar-catalogo.html y sin copiar nunca el costo.
+    // Si no se puede leer, sigue con la última copia buena (guardada en R2, fuera de
+    // /fotos/) o con src/catalogo.json. Nunca viaja al navegador: tiene precios mayoristas.
     async catalogoBase() {
       const total = c => Object.values(c || {}).reduce((n, l) => n + (Array.isArray(l) ? l.length : 0), 0);
       const COPIA = 'sistema/catalogo-base.json';
@@ -2171,7 +2211,8 @@ export default {
       if (!o) return new Response('No encontrada', { status: 404 });
       return new Response(o.body, { headers: { 'Content-Type': o.httpMetadata.contentType, 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'" } });
     }
-    
+    // Enlaces para compartir: /p/:publicacion y /t/:vendedor/:tienda. Es la misma página,
+    // con la vista previa (foto, título, precio) que leen WhatsApp, Facebook e Instagram.
     if (req.method === 'GET' && /^\/(p|t)\/[\w/-]+$/.test(url.pathname) && env.ASSETS) return paginaCompartida(req, env, ctx, catalogo, url);
     // Las páginas van con el Worker (wrangler deploy) o en otro dominio. Pegado a mano en Cloudflare, solo hay API.
     if (!url.pathname.startsWith('/api/')) return env.ASSETS ? env.ASSETS.fetch(req) : Response.json({ ok: true, servicio: 'red-social', ayuda: 'API en /api/*' });
@@ -2186,5 +2227,6 @@ export default {
     app = app || crearApp(dependencias(env, catalogo));
     return app.atender(req, p => ctx.waitUntil(p));
   },
+  // Para el modo demostración y las pruebas
   _interno: { crearApp, bdMemoria, bdFirestore, dependencias, etiquetasVista, paginaCompartida, whatsappAR, precioVenta, opcionesDe, tokens, parecidas, categoriaDePalabra },
 };
