@@ -877,7 +877,7 @@ function crearApp(deps) {
       const u = await usuarioRW(uid); if (!esVendedor(u)) continue;
       let pf = vinc[i] && vinc[i].vendedor ? await perfilPorId(vinc[i].vendedor) : null;
       if (!pf && altas++ < 2) pf = await perfilVendedor(uid, u);
-      if (pf && !v.bloqueados.includes(pf.id)) quien[uid] = { u, pf, tiendas: (await tiendasDe(uid, u)).filter(t => t.activa).map(t => t.id) };
+      if (pf && !v.bloqueados.includes(pf.id)) quien[uid] = { u, pf, tiendas: (await tiendasDe(uid, u)).filter(t => t.activa && !(pf.tiendasOcultas || []).includes(t.id)).map(t => t.id) };
     }
     const productos = [];
     for (const { uid, t, cat, prod } of tanda) {
@@ -946,7 +946,7 @@ function crearApp(deps) {
     if (!pf || pf.activo === false && pf.tipo === 'cliente') falla(404, 'No encontramos este perfil');
     if (pf.tipo === 'vendedor') pf = await perfilAlDia(pf, await usuarioRW(pf.uid));
     const r = { perfil: tarjeta(pf, v.lugar), bloqueado: v.bloqueados.includes(pf.id) };
-    if (pf.tipo === 'vendedor') { const u = await usuarioRW(pf.uid); r.tiendas = (await tiendasDe(pf.uid, u)).map(x => { const pr = promoDe(u, x.id, x.id); return { ...x, promocion: pr ? (limpio(pr.nombre, 60) || 'Promoción') : null }; }); }
+    if (pf.tipo === 'vendedor') { const u = await usuarioRW(pf.uid), duena = !!(v.s && v.s.uid === pf.uid), oc = pf.tiendasOcultas || []; r.tiendas = (await tiendasDe(pf.uid, u)).filter(x => duena || !oc.includes(x.id)).map(x => { const pr = promoDe(u, x.id, x.id); return { ...x, oculta: oc.includes(x.id), promocion: pr ? (limpio(pr.nombre, 60) || 'Promoción') : null }; }); }
     return r;
   });
   ruta('GET', '/perfil/:id/publicaciones', async ({ req, p, q }) => {
@@ -980,6 +980,7 @@ function crearApp(deps) {
     const v = await visitante(req);
     const pf = await perfilPorId(p.id);
     const { u, tienda } = await tiendaAbierta(pf, p.t);
+    if ((pf.tiendasOcultas || []).includes(p.t) && !(v.s && v.s.uid === pf.uid)) falla(404, 'Esta tienda no está disponible por ahora');
     const ctx = await contexto();
     const texto = limpio(q.get('q') || '', 80), busca = !!clave(texto);
     const l = [];
@@ -1219,7 +1220,7 @@ function crearApp(deps) {
     let tiendas = null;
     if (c && esVendedor(u)) {
       const pf = await perfilVendedor(s.uid, u);
-      tiendas = { vendedor: pf.id, foto: pf.foto || '', lista: (await tiendasDe(s.uid, u)).map(x => { const pr = promoDe(u, x.id, x.id); return { ...x, promocion: pr ? (limpio(pr.nombre, 60) || 'Promoción') : null }; }) };
+      tiendas = { vendedor: pf.id, foto: pf.foto || '', lista: (await tiendasDe(s.uid, u)).map(x => { const pr = promoDe(u, x.id, x.id); return { ...x, oculta: (pf.tiendasOcultas || []).includes(x.id), promocion: pr ? (limpio(pr.nombre, 60) || 'Promoción') : null }; }) };
     }
     return { cuenta: c ? { ...datos, foto, fotoDeRevendeWays: !c.foto && !!foto, uid: undefined, lat: undefined, lon: undefined, ciudadClave: undefined, email: s.email, bloqueados: (bloqueados || []).length } : null,
       faltan: c ? faltantes(c) : [], esVendedor: esVendedor(u), perfilVendedor: esVendedor(u) ? (tiendas ? tiendas.vendedor : (await vinculo(s.uid)).vendedor || null) : null,
@@ -1357,10 +1358,12 @@ function crearApp(deps) {
       await limitar(s.uid, 'publicar', 10);
       pub = { ...comun, tipo: 'cliente', autorTipo: 'cliente', uid: s.uid, autorId: c.perfilId, fotos, productos: [], ciudadClave: c.ciudadClave || '', provincia: c.provincia || '' };
       fondo(anotarInteres(s.uid, { texto, peso: 3 }));
+      pub.avisarVendedores = true;
     }
-    const id = idReciente();
+    const id = idReciente(), avisarVend = pub.avisarVendedores; delete pub.avisarVendedores;
     await bd.guardar('publicaciones/' + id, pub);
     memo.borrar('recientes');
+    if (avisarVend) await avisarPorConsulta({ id, ...pub }).catch(e => console.warn('avisos de consulta:', e && e.message));
     return { publicacion: await hidratar({ id, ...pub }) };
   });
   async function pubPropia(req, id) {
@@ -1492,14 +1495,17 @@ function crearApp(deps) {
       if (!h.combo) for (const x of h.productos || []) productos.push({ ...x, pub: pub.id, ref: `r:${x.cat}:${Number(x.id)}`, tienda: h.tienda });
       if (productos.length >= 200) break;
     }
-    return { productos: productos.slice(0, 200) };
+    const est = pf.estetica || {}, duena = !!(v.s && v.s.uid === pf.uid);
+    let tiendas = [];
+    if (pf.tipo === 'vendedor') { const u = await usuarioRW(pf.uid); tiendas = (await tiendasDe(pf.uid, u)).filter(x => x.activa && !(pf.tiendasOcultas || []).includes(x.id)); }
+    return { productos: productos.slice(0, 200), perfil: tarjeta(pf, v.lugar), estetica: { nombre: est.nombre || '', colores: est.colores || null }, tiendas, mio: duena };
   });
 
   // ── Guardados ──
   const idGuardado = (uid, pub, ref) => `guardadosRed/${uid}_${pub}_${ref.replace(/:/g, '-')}`;
   ruta('POST', '/guardados', async ({ req }) => {
     const v = await miembro(req), b = await cuerpo(req), ref = String(b.ref || '');
-    if (!REF.test(ref)) falla(400, 'Producto inválido');
+    if (ref !== 'pub' && !REF.test(ref)) falla(400, 'Producto inválido');
     const pub = await pubPorId(b.publicacion);
     if (!pub || pub.estado !== 'activa') falla(404, 'Esta publicación ya no está disponible');
     const r = idGuardado(v.s.uid, pub.id, ref);
@@ -1512,15 +1518,16 @@ function crearApp(deps) {
   ruta('GET', '/guardados', async ({ req }) => {
     const v = await miembro(req);
     const l = (await bd.consultar('guardadosRed', { donde: { uid: v.s.uid }, limite: 200 })).map(d => d.datos).sort((a, b) => b.creadoEn - a.creadoEn);
-    const productos = [];
+    const productos = [], publicaciones = [];
     for (const g of l.slice(0, 100)) {
       const pub = await pubPorId(g.publicacion);
       if (!pub || pub.estado !== 'activa') continue;
       const h = await hidratar(pub, v.lugar);
+      if (g.ref === 'pub') { publicaciones.push(h); continue; }
       const x = g.ref.startsWith('p:') ? (h.propios || []).find(y => 'p:' + y.pid === g.ref) : (h.productos || []).find(y => `r:${y.cat}:${Number(y.id)}` === g.ref);
       if (x) productos.push({ ...x, pub: pub.id, ref: g.ref, propio: g.ref.startsWith('p:'), tienda: h.tienda, autor: h.autor });
     }
-    return { productos };
+    return { productos, publicaciones };
   });
 
   // ── Me gusta ──
@@ -1555,8 +1562,10 @@ function crearApp(deps) {
   const COMENTARIO_MAX = 200;
   async function comentarioPublico(id, d, v, pub) {
     const a = await perfilPorId(d.autorId);
+    const m = d.menciona ? await perfilPorId(d.menciona) : null;
     return { id, texto: d.texto, creadoEn: d.creadoEn, autor: tarjeta(a, v.lugar) || { id: '', nombre: 'Usuario', apellido: '', tipo: 'cliente' },
-      mio: !!(v.s && d.uid === v.s.uid), puedeBorrar: !!(v.s && (d.uid === v.s.uid || pub.uid === v.s.uid)) };
+      mio: !!(v.s && d.uid === v.s.uid), puedeBorrar: !!(v.s && (d.uid === v.s.uid || pub.uid === v.s.uid)),
+      meGusta: Math.max(0, num(d.meGusta)), meGustaMio: !!d.meGustaMio, responde: d.respondeA || '', menciona: m ? { id: m.id, nombre: m.nombre, apellido: m.apellido || '' } : null };
   }
   ruta('GET', '/publicaciones/:id/comentarios', async ({ req, p, q }) => {
     const v = await visitante(req), pub = await pubPorId(p.id);
@@ -1564,6 +1573,11 @@ function crearApp(deps) {
     const l = (await bd.consultar('comentariosRed', { donde: { publicacion: pub.id }, limite: 500 })).filter(d => d.datos.estado === 'activo' && !(v.bloqueados || []).includes(d.datos.autorId))
       .sort((a, b) => a.datos.creadoEn - b.datos.creadoEn || (a.id < b.id ? -1 : 1));
     const mostrar = q.get('todos') === '1' ? l.slice(-200) : l.slice(-2);
+    const yoP = v.s ? [v.c && v.c.perfilId, (await vinculo(v.s.uid)).vendedor].filter(Boolean) : [];
+    if (yoP.length && mostrar.length) {
+      const docs = await bd.leerVarios(mostrar.flatMap(d => yoP.map(y => `meGustaComRed/${d.id}_${y}`)));
+      mostrar.forEach((d, i) => { d.datos.meGustaMio = yoP.some((_, k) => !!docs[i * yoP.length + k]); });
+    }
     return { total: l.length, comentarios: await Promise.all(mostrar.map(d => comentarioPublico(d.id, d.datos, v, pub))) };
   });
   ruta('POST', '/publicaciones/:id/comentarios', async ({ req, p }) => {
@@ -1573,12 +1587,28 @@ function crearApp(deps) {
     const texto = limpio(String(b.texto || '').replace(/\s+/g, ' '), COMENTARIO_MAX);
     if (!texto) falla(400, 'Escribí tu comentario');
     const quien = await perfilQueActua(v, pub);
+    // Responder a un comentario etiqueta a su autor y le avisa.
+    const previo = /^[\w-]{6,60}$/.test(b.responde || '') ? await bd.leer('comentariosRed/' + b.responde) : null;
+    const resp = previo && previo.publicacion === pub.id && previo.estado === 'activo' ? previo : null;
     await limitar(v.s.uid, 'comentar', 100);
-    const id = idReciente(), d = { publicacion: pub.id, uid: v.s.uid, autorId: quien, texto, creadoEn: Date.now(), estado: 'activo', denuncias: 0 };
+    const id = idReciente(), d = { publicacion: pub.id, uid: v.s.uid, autorId: quien, texto, creadoEn: Date.now(), estado: 'activo', denuncias: 0, ...(resp ? { respondeA: b.responde, menciona: resp.autorId } : {}) };
     await bd.guardar('comentariosRed/' + id, d);
     await bd.sumar('publicaciones/' + pub.id, { comentarios: 1 }); memo.borrar('pub:' + pub.id);
-    await Promise.all([sumarAfinidad(v.s.uid, pub.autorId, 1), avisar(pub.uid, quien, 'comentario', { pub: pub.id, titulo: tituloPub(pub), texto: texto.slice(0, 80) })]);
+    const datosAviso = { pub: pub.id, titulo: tituloPub(pub), texto: texto.slice(0, 80) };
+    await Promise.all([sumarAfinidad(v.s.uid, pub.autorId, 1),
+      resp && resp.uid !== pub.uid ? avisar(resp.uid, quien, 'respuesta', datosAviso) : null,
+      avisar(pub.uid, quien, resp && resp.uid === pub.uid ? 'respuesta' : 'comentario', datosAviso)]);
     return { comentario: await comentarioPublico(id, d, v, pub), total: Math.max(0, num(pub.comentarios)) + 1 };
+  });
+  ruta('POST', '/comentarios/:id/megusta', async ({ req, p }) => {
+    const v = await miembro(req), d = /^[\w-]{6,60}$/.test(p.id) ? await bd.leer('comentariosRed/' + p.id) : null;
+    if (!d || d.estado !== 'activo') falla(404, 'Este comentario ya no existe');
+    const pub = await pubPorId(d.publicacion), quien = await perfilQueActua(v, pub), r = `meGustaComRed/${p.id}_${quien}`;
+    let me;
+    if (await bd.crear(r, { comentario: p.id, perfil: quien, uid: v.s.uid, creadoEn: Date.now() })) { await bd.sumar('comentariosRed/' + p.id, { meGusta: 1 }); me = true; }
+    else { await bd.borrar(r); await bd.sumar('comentariosRed/' + p.id, { meGusta: -1 }); me = false; }
+    if (me && pub) await avisar(d.uid, quien, 'megusta_com', { pub: pub.id, titulo: tituloPub(pub), texto: limpio(d.texto, 80) }, p.id);
+    return { meGusta: me, total: Math.max(0, num(d.meGusta) + (me ? 1 : -1)) };
   });
   ruta('DELETE', '/comentarios/:id', async ({ req, p }) => {
     const s = await sesion(req), d = /^[\w-]{6,60}$/.test(p.id) ? await bd.leer('comentariosRed/' + p.id) : null;
@@ -2000,11 +2030,18 @@ function crearApp(deps) {
       return { titulo, descripcion: limpio(h.texto, 200) || limpio(prod && prod.descripcion, 200) || `Publicado por ${quien} en Wayshop. Mirá los detalles y comprá directo.`,
         imagen: fotoAbsoluta((await imagenesDePublicacion(pub))[0], origen), url: origen + camino };
     }
+    m = /^\/c\/([vc][a-z0-9]{6,20})$/.exec(camino);
+    if (m) {
+      const pf = await perfilPorId(m[1]);
+      if (!pf || (pf.tipo === 'cliente' && pf.activo === false)) return null;
+      const nombre = (pf.estetica && pf.estetica.nombre) || `Catálogo de ${`${pf.nombre || ''} ${pf.apellido || ''}`.trim()}`;
+      return { titulo: nombre, descripcion: `Mirá todos los productos de ${pf.nombre || 'este vendedor'} en Wayshop y comprá directo.`, imagen: fotoAbsoluta(pf.foto, origen), url: origen + camino };
+    }
     m = /^\/t\/([vc][a-z0-9]{6,20})\/([\w-]{1,60})$/.exec(camino);
     if (m) {
       const pf = await perfilPorId(m[1]);
       if (!pf || pf.tipo !== 'vendedor') return null;
-      const t = (await tiendasDe(pf.uid, await usuarioRW(pf.uid))).find(x => x.id === m[2]);
+      const t = (await tiendasDe(pf.uid, await usuarioRW(pf.uid))).find(x => x.id === m[2] && !(pf.tiendasOcultas || []).includes(x.id));
       if (!t) return null;
       return { titulo: t.nombre, descripcion: `${t.categoria} · La tienda de ${pf.nombre} en Wayshop. Mirá sus productos y comprá directo.`, imagen: fotoAbsoluta(pf.foto, origen), url: origen + camino };
     }
@@ -2030,6 +2067,45 @@ function crearApp(deps) {
     } else falla(404, 'Sin imagen');
     return new Response(cuerpo, { headers: { 'Content-Type': tipo, 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'" } });
   });
+  // Consulta nueva: busca vendedores cuyos productos coinciden con lo que se pide y les avisa.
+  // Hasta 15 por consulta (primero los más cercanos) y hasta 30 avisos de este tipo por vendedor por día.
+  async function avisarPorConsulta(pub) {
+    const ts = tokens(pub.texto || ''); if (!ts.length) return;
+    const cats = new Set(ts.map(categoriaDePalabra).filter(Boolean).map(listaDeCat)), autor = await perfilPorId(pub.autorId);
+    const cand = new Map(), sumar = (id, n) => cand.set(id, (cand.get(id) || 0) + n);
+    for (const p of await recientes()) {
+      if (p.tipo === 'cliente' || p.uid === pub.uid) continue;
+      const pal = tokens([...(p.propios || []).flatMap(x => [x.nombre, ...(x.caracteristicas || [])]), ...(p.productos || []).map(x => x.nombre), p.titulo].join(' '));
+      let n = 0; for (const t of ts) n += Math.max(0, ...pal.map(w => parecidas(t, w)));
+      if ((p.productos || []).some(x => cats.has(listaDeCat(x.cat)))) n += 1;
+      if (n >= 0.7) sumar(p.autorId, n);
+    }
+    if (cats.size) {
+      // Tiendas de Revende Ways del rubro, aunque no hayan publicado en la red.
+      const indice = await indiceTiendas(x => x), uids = indice.filter(([uid, , tt]) => uid !== pub.uid && tt.some(t => catsDeTienda(t).some(c => cats.has(listaDeCat(c))))).map(x => x[0]).slice(0, 200);
+      const vinc = await bd.leerVarios(uids.map(u => 'vinculosRed/' + u));
+      vinc.forEach(x => { if (x && x.vendedor) sumar(x.vendedor, 0.8); });
+    }
+    if (!cand.size) return;
+    await precargar([], [...cand.keys()]);
+    const dia = new Date(Date.now() - 3 * 60 * MIN).toISOString().slice(0, 10), l = [];
+    for (const [id, pts] of cand) {
+      const pf = await perfilPorId(id);
+      if (!pf || pf.uid === pub.uid) continue;
+      const d = autor ? km(autor, pf) : null, cerca = autor && autor.ciudadClave && autor.ciudadClave === pf.ciudadClave ? 0 : d === null ? 5000 : d;
+      l.push({ pf, pts, cerca });
+    }
+    l.sort((a, b) => a.cerca - b.cerca || b.pts - a.pts);
+    let enviados = 0;
+    for (const { pf } of l) {
+      if (enviados >= 15) break;
+      const r = `limitesRed/${dia}_avisoConsulta_${pf.uid}`, c = await bd.leer(r);
+      if (c && c.n >= 30) continue;
+      await bd.sumar(r, { n: 1 });
+      await avisar(pf.uid, pub.autorId, 'consulta_match', { pub: pub.id, titulo: limpio(pub.texto, 80) }, pub.id);
+      enviados++;
+    }
+  }
   // Vendedores para vos: según intereses, afinidad y cercanía, con fotos de su catálogo.
   ruta('GET', '/sugeridos', async ({ req }) => {
     const v = await visitante(req);
@@ -2102,6 +2178,41 @@ function crearApp(deps) {
     const l = await bd.consultar('notificacionesRed', { donde: { uid: s.uid, leida: false }, limite: 200 });
     await Promise.all(l.map(d => bd.guardar('notificacionesRed/' + d.id, { leida: true })));
     return { ok: true };
+  });
+  const HEX = /^#[0-9A-Fa-f]{6}$/;
+  async function misPerfiles(v) { return [v.c && v.c.perfilId, v.s && (await vinculo(v.s.uid)).vendedor].filter(Boolean); }
+  // Estética del catálogo: nombre de la marca y colores (solo códigos #RRGGBB).
+  ruta('PATCH', '/perfil/:id/estetica', async ({ req, p }) => {
+    const v = await miembro(req), b = await cuerpo(req);
+    if (!(await misPerfiles(v)).includes(p.id)) falla(403, 'Solo podés cambiar tu propio catálogo');
+    const c = b.colores && typeof b.colores === 'object' ? b.colores : null, colores = {};
+    if (c) for (const k of ['principal', 'fondo', 'contorno', 'nombre', 'precio']) if (HEX.test(c[k] || '')) colores[k] = c[k].toUpperCase();
+    const estetica = { nombre: limpio(b.nombre, 60), colores: Object.keys(colores).length ? colores : null };
+    await bd.guardar('perfilesPublicos/' + p.id, { estetica }); memo.borrar('p:' + p.id);
+    return { estetica };
+  });
+  // Mostrar u ocultar una tienda de Revende Ways en el perfil.
+  ruta('POST', '/vendedor/tiendas/visibilidad', async ({ req }) => {
+    const { s, u } = await vendedor(req), b = await cuerpo(req), pf = await perfilVendedor(s.uid, u), t = limpio(b.tienda, 60);
+    if (!(await tiendasDe(s.uid, u)).some(x => x.id === t)) falla(404, 'No encontramos esa tienda');
+    const l = new Set(pf.tiendasOcultas || []); if (b.visible === false) l.add(t); else l.delete(t);
+    await bd.guardar('perfilesPublicos/' + pf.id, { tiendasOcultas: [...l] }); memo.borrar('p:' + pf.id);
+    for (const k of ['indiceTiendas', 'vendedores', 'sociedades']) memo.borrar(k);
+    return { tienda: t, visible: !l.has(t) };
+  });
+  // Panel de gestión: números de sus publicaciones y lo que recibió.
+  ruta('GET', '/panel', async ({ req }) => {
+    const v = await miembro(req), mios = await misPerfiles(v);
+    const pubs = (await Promise.all(mios.map(id => bd.consultar('publicaciones', { donde: { autorId: id }, limite: 300 })))).flat().map(d => ({ id: d.id, ...d.datos })).filter(x => ['activa', 'pausada', 'revision'].includes(x.estado));
+    const ventas = pubs.filter(x => x.tipo !== 'cliente');
+    const prods = ventas.flatMap(x => x.propios || []), avisos = await bd.consultar('notificacionesRed', { donde: { uid: v.s.uid }, limite: 500 });
+    const cuenta = a => avisos.filter(d => a.includes(d.datos.accion)).length;
+    return {
+      perfiles: mios, esVendedorRW: esVendedor(await usuarioRW(v.s.uid)),
+      numeros: { publicaciones: pubs.filter(x => x.estado === 'activa').length, pausadas: pubs.filter(x => x.estado === 'pausada').length, productos: prods.length + ventas.reduce((n, x) => n + (x.productos || []).length, 0),
+        sinStock: prods.filter(x => x.agotado).length, meGusta: pubs.reduce((n, x) => n + Math.max(0, num(x.meGusta)), 0), comentarios: pubs.reduce((n, x) => n + Math.max(0, num(x.comentarios)), 0),
+        consultas: cuenta(['consulta']), oportunidades: cuenta(['consulta_match']), compartidos: cuenta(['compartio_pub', 'compartio_tienda']) },
+    };
   });
   return { atender, vistaPrevia };
 }
@@ -2337,7 +2448,7 @@ async function paginaCompartida(req, env, ctx, catalogo, url) {
     if (cuentaOk && env.FIREBASE_PROJECT_ID && !env.FIREBASE_PROJECT_ID.startsWith('COPIAR')) { app = app || crearApp(dependencias(env, catalogo)); v = await app.vistaPrevia(url.pathname, url.origin); }
   } catch (e) { console.warn('vista previa:', e && e.message); }
   // Los archivos de la página se piden desde la raíz, no desde /p/...
-  const html = (await res.text()).replace(/<title>[^<]*<\/title>/, etiquetasVista(v)).replace('src="config.js"', 'src="/config.js"');
+  const html = (await res.text()).replace(/<title>[^<]*<\/title>/, etiquetasVista(v)).replace('src="config.js"', 'src="/config.js"').replace(/src="wayshop\.png"/g, 'src="/wayshop.png"');
   const h = new Headers(res.headers); h.set('Content-Type', 'text/html; charset=utf-8'); h.set('Cache-Control', 'public, max-age=120'); h.delete('Content-Length'); h.delete('ETag');
   return new Response(html, { status: v ? 200 : 404, headers: h });
 }
@@ -2351,7 +2462,7 @@ export default {
     }
     // Enlaces para compartir: /p/:publicacion y /t/:vendedor/:tienda. Es la misma página,
     // con la vista previa (foto, título, precio) que leen WhatsApp, Facebook e Instagram.
-    if (req.method === 'GET' && /^\/(p|t)\/[\w/-]+$/.test(url.pathname) && env.ASSETS) return paginaCompartida(req, env, ctx, catalogo, url);
+    if (req.method === 'GET' && /^\/(p|t|c)\/[\w/-]+$/.test(url.pathname) && env.ASSETS) return paginaCompartida(req, env, ctx, catalogo, url);
     // Las páginas van con el Worker (wrangler deploy) o en otro dominio. Pegado a mano en Cloudflare, solo hay API.
     if (!url.pathname.startsWith('/api/')) return env.ASSETS ? env.ASSETS.fetch(req) : Response.json({ ok: true, servicio: 'red-social', ayuda: 'API en /api/*' });
     let cuentaOk = false; try { cuentaOk = !!JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_KEY).private_key; } catch (_) {}
