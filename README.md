@@ -21,7 +21,7 @@ Plataforma aparte, conectada a los vendedores, precios, stock, combos, sociedade
 | `src/catalogo_tienda.js` | Lee los productos de `tienda.html` sin ejecutarlo y sin copiar el costo. Lo usan el servidor y el importador |
 | `src/demo.js`, `src/demo_datos.js` | Datos inventados de la demostración y de las pruebas |
 | `herramientas/importar-catalogo.html` | Arma `catalogo.json` a partir de `tienda.html` |
-| `pruebas/servidor.test.js` | 49 pruebas del servidor: `npm test` |
+| `pruebas/servidor.test.js` | 52 pruebas del servidor: `npm test` |
 | `herramientas/unificar.mjs` | Renueva la demostración que va dentro de `redsocial.html`. Se corre con `npm run unico` cada vez que cambia algo en `src/` |
 | `unico/redsocialworker.js` | El Worker en un solo archivo, por si se pega a mano en Cloudflare. Se genera con `npm run unico` |
 | `PROMPT_DESARROLLADOR.md` | Pedido completo para conectar `perfil.html`, con diagnóstico previo |
@@ -60,7 +60,7 @@ No abras la red al público hasta terminar las etapas 1 a 3 de `PLAN_INTEGRACION
 ## Qué lee y qué escribe
 
 - **Solo lee:** `usuarios`, sus combos, sociedades, stock, variantes y tiendas inhabilitadas, más el catálogo y los precios en vivo.
-- **Escribe en colecciones nuevas:** `usuarioswayshop` (clientes; antes `clientesRed`, que se sigue leyendo para no perder cuentas viejas), `vinculosRed`, `perfilesPublicos`, `publicaciones`, `pedidosRed`, `clavesRed`, `calificaciones`, `interesesCliente`, `denuncias`, `limitesRed`, `indicesRed`, `interaccionesRed`, `meGustaRed`, `comentariosRed`, `denunciasComentario`, `guardadosRed`, `consultasRed`, `notificacionesRed`, `avisosRed`, `afinidadRed`, `meGustaObjRed`, `contadoresRed`.
+- **Escribe en colecciones nuevas:** `usuarioswayshop` (clientes; antes `clientesRed`, que se sigue leyendo para no perder cuentas viejas), `vinculosRed`, `perfilesPublicos`, `publicaciones`, `pedidosRed`, `clavesRed`, `calificaciones`, `interesesCliente`, `denuncias`, `limitesRed`, `indicesRed`, `interaccionesRed`, `meGustaRed`, `comentariosRed`, `denunciasComentario`, `guardadosRed`, `consultasRed`, `notificacionesRed`, `avisosRed`, `afinidadRed`, `meGustaObjRed`, `contadoresRed`, `meGustaComRed`. En `perfilesPublicos` suma `estetica` (nombre y colores del catálogo) y `tiendasOcultas`.
 - **Los pedidos** los guarda `workerwebcliente`, igual que los de `tienda.html`.
 - **El navegador nunca recibe** precio mayorista, margen, código de vendedor, correo, CUIT ni dirección de otra persona. El WhatsApp del vendedor aparece recién al confirmar una compra.
 
@@ -94,6 +94,11 @@ La cinta de navegación (Inicio, Perfil, Feed y Notificaciones) queda siempre vi
 - **Feed (Más recientes):** lo último que publicaron quienes venden, dentro del rango que elige la persona: Mi ciudad, 10, 25, 50 o 100 km, o Todo el país. El rango se recuerda en ese navegador.
 - **Notificaciones:** me gusta (a publicaciones, tienda y foto), comentarios, compartidos y consultas por WhatsApp, con foto, nombre y apellido de quien lo hizo. Un me gusta o un compartido avisa una sola vez por persona.
 - **Cliente o Vendedor:** cada cuenta lo elige en "Mis datos"; solo clasifica para buscar mejor. Todos pueden comprar y vender.
+- **Catálogo del vendedor (`#/catalogo/ID`, para compartir `/c/ID`):** todos sus productos publicados, con su marca y sus colores ("Configurar estética" en Perfil > Catálogo y en el Panel de gestión). Si no elige colores, usa los de Wayshop.
+- **Panel de gestión (`#/panel`):** números de sus publicaciones y accesos rápidos; a quien vende con Revende Ways le suma el acceso a su panel de Revende Ways.
+- **Consultas:** al publicar una consulta, se avisa a vendedores cuyos productos coinciden (hasta 15 por consulta, primero los más cercanos, y hasta 30 avisos por vendedor por día).
+- **Comentarios:** me gusta y "Responder", que etiqueta a quien escribió; las dos cosas notifican.
+- **Tiendas de Revende Ways:** cada vendedor puede ocultarlas o mostrarlas en su perfil.
 - **Hasta 4 fotos por producto.** En la publicación se ven en grilla: 1 cuadrada, 2 lado a lado, 3 con la última a lo ancho y 4 en cuadrícula.
 - **Mi ciudad (ruta vieja `zona=ciudad`):** una vez ordena por interacción y la siguiente, al azar. Cada persona suma una vez por publicación: 1 punto por abrir un producto o combo y 5 por comprar.
 - **Vendedor más cercano (ruta vieja `zona=cercanos`):** publicaciones de vendedores, de la más cerca a la más lejos. Usa la ubicación del teléfono si la persona la permite (no se guarda) o su domicilio. Del vendedor usa el `direccion` de su perfil o, si lo elige al publicar, la de su teléfono. Las coordenadas se guardan redondeadas a 1 km y nunca se muestran.
