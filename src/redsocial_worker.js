@@ -465,7 +465,8 @@ function crearApp(deps) {
     const d = desde ? km(desde, p) : null;
     return {
       id: p.id, tipo: p.tipo, nombre: p.nombre || 'Usuario',
-      apellido: cliente ? (p.apellido ? p.apellido.slice(0, 1) + '.' : '') : (p.apellido || ''),
+      apellido: p.apellido || '',
+      rol: !cliente || p.rol === 'vendedor' ? 'vendedor' : 'cliente',
       foto: p.foto || '', ciudad: p.ciudad || '', provincia: p.provincia || '',
       ...(cliente ? {} : { estrellas: p.estrellasCant ? Math.round(p.estrellasSuma / p.estrellasCant * 10) / 10 : 0, opiniones: p.estrellasCant || 0, genero: p.genero || '' }),
       ...(d !== null ? { km: d } : {}),
@@ -507,7 +508,7 @@ function crearApp(deps) {
     const precio = Math.round(num(x.precio));
     if (!(precio >= 1 && precio <= 1e8)) falla(400, 'Poné un precio válido', { campo: 'precio' });
     let antes = Math.round(num(x.antes)); if (!(antes > precio && antes <= 1e8)) antes = 0;
-    const fotos = fotosPropias(x.fotos, perfilId, 6);
+    const fotos = fotosPropias(x.fotos, perfilId, 4);
     if (!fotos.length) falla(400, 'Agregá al menos una foto del producto', { campo: 'fotos' });
     const caracteristicas = (Array.isArray(x.caracteristicas) ? x.caracteristicas : []).map(c => limpio(c, 120)).filter(Boolean).slice(0, 12);
     let variantes = null;
@@ -671,6 +672,25 @@ function crearApp(deps) {
 
   // ── Interacciones ────────────────────────────────────────────
   // Suman una vez por persona: abrir un producto o combo (1) y comprar (5). Las propias no cuentan.
+  // Afinidad: a qué autores le da me gusta, guarda, comparte o consulta cada persona.
+  // Ordena su inicio. Se enfría con el tiempo como los intereses.
+  async function sumarAfinidad(uid, autorId, puntos) {
+    if (!uid || !autorId) return;
+    const r = 'afinidadRed/' + uid, d = (await bd.leer(r)) || {}, m = d.autores && typeof d.autores === 'object' ? d.autores : {};
+    const v = m[autorId];
+    m[autorId] = { p: Math.round(((v ? enfriar(v.p, v.t) : 0) + puntos) * 100) / 100, t: Date.now() };
+    await bd.guardar(r, { autores: Object.fromEntries(Object.entries(m).sort((a, b) => enfriar(b[1].p, b[1].t) - enfriar(a[1].p, a[1].t)).slice(0, 60)) });
+  }
+  const afinidadDe = async uid => (uid ? ((await bd.leer('afinidadRed/' + uid)) || {}).autores || {} : {});
+  // Notificación para quien publicó. "unaVez" evita avisar de nuevo si alguien saca y vuelve a dar me gusta.
+  async function avisar(paraUid, dePerfil, accion, extra = {}, unaVez) {
+    if (!paraUid || !dePerfil) return;
+    const de = await perfilPorId(dePerfil);
+    if (!de || de.uid === paraUid) return;
+    if (unaVez && !(await bd.crear(`avisosRed/${accion}_${unaVez}_${dePerfil}`, { creadoEn: Date.now() }))) return;
+    await bd.guardar('notificacionesRed/' + idReciente(), { uid: paraUid, de: dePerfil, accion, leida: false, creadoEn: Date.now(), ...extra });
+  }
+  const tituloPub = pub => limpio(pub.titulo || (pub.combo && pub.combo.nombre) || (pub.promocion && pub.promocion.nombre) || pub.texto || '', 80);
   async function sumarInteraccion(pub, uid, tipo, puntos) {
     if (!pub || pub.uid === uid) return;
     if (await bd.crear(`interaccionesRed/${pub.id}_${tipo}_${uid}`, { publicacion: pub.id, tipo, creadoEn: Date.now() })) await bd.sumar('publicaciones/' + pub.id, { interacciones: puntos });
@@ -743,11 +763,40 @@ function crearApp(deps) {
     if (s) { const v = await vinculo(s.uid); const p = v.vendedor && await perfilPorId(v.vendedor); if (p) return { s, lugar: lugarDe(p), bloqueados: [] }; }
     return { s, lugar: null, bloqueados: [] };
   }
+  // Ubicación del teléfono si la persona la permitió (no se guarda); si no, la del domicilio.
+  function conUbicacion(v, req) {
+    const m = /^(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)$/.exec(req.headers.get('X-Ubicacion') || '');
+    if (m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180) v.lugar = { ...(v.lugar || {}), lat: aprox(m[1]), lon: aprox(m[2]) };
+  }
   ruta('GET', '/inicio', async ({ req, q }) => {
     const v = await visitante(req);
     let l = await recientes();
     const zona = q.get('zona');
-    if (zona && !v.c) falla(401, 'Iniciá sesión para continuar', { ingresar: true });
+    if (zona && !['parati', 'recientes'].includes(zona) && !v.c) falla(401, 'Iniciá sesión para continuar', { ingresar: true });
+    if (zona === 'parati') {
+      // Primero los autores con los que la persona interactúa (me gusta, guardados, compartidos), sin olvidar lo nuevo.
+      const af = await afinidadDe(v.s && v.s.uid), ahora = Date.now();
+      const pts = p => { const a = af[p.autorId]; return (a ? Math.min(12, enfriar(a.p, a.t)) : 0) * 2 + 6 * Math.pow(0.5, (ahora - num(p.creadoEn)) / (3 * DIA)) + Math.min(4, num(p.interacciones) / 5); };
+      l = l.map(p => [pts(p), p]).sort((a, b) => b[0] - a[0] || (a[1].id < b[1].id ? -1 : 1)).map(x => x[1]);
+    }
+    if (zona === 'recientes') {
+      // Lo último que publicaron quienes venden, dentro del rango que eligió la persona.
+      l = l.filter(p => p.tipo !== 'cliente');
+      const rango = String(q.get('km') || 'pais');
+      if (rango !== 'pais') {
+        if (!v.s) falla(401, 'Iniciá sesión para elegir una distancia', { ingresar: true });
+        conUbicacion(v, req);
+        await precargar([], l.map(p => p.autorId));
+        const ok = {}, max = rango === 'ciudad' ? 0 : Math.min(2000, Math.max(1, num(rango)));
+        if (rango === 'ciudad' && (!v.lugar || !v.lugar.ciudadClave)) falla(400, 'Completá tu ciudad en tu perfil para ver las publicaciones de tu ciudad', { completarCiudad: true });
+        if (max && (!v.lugar || vacio(v.lugar.lat))) falla(400, 'Permití la ubicación en tu teléfono, o completá tu domicilio en tu perfil', { completarCiudad: true });
+        for (const id of new Set(l.map(p => p.autorId))) {
+          const pf = await perfilPorId(id), d = pf && max ? km(v.lugar, pf) : null;
+          ok[id] = !!pf && (max ? d !== null && d <= max : pf.ciudadClave === v.lugar.ciudadClave);
+        }
+        l = l.filter(p => ok[p.autorId]);
+      }
+    }
     if (zona === 'ciudad') {
       if (!v.lugar || !v.lugar.ciudadClave) falla(400, 'Completá tu ciudad en tu perfil para ver las publicaciones de tu ciudad', { completarCiudad: true });
       // Cuenta la ciudad que la persona tiene hoy, no la del día en que publicó.
@@ -762,8 +811,7 @@ function crearApp(deps) {
     }
     if (zona === 'cercanos') {
       // Desde el teléfono si la persona lo permitió (no se guarda), o desde su domicilio.
-      const m = /^(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)$/.exec(req.headers.get('X-Ubicacion') || '');
-      if (m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180) v.lugar = { ...(v.lugar || {}), lat: aprox(m[1]), lon: aprox(m[2]) };
+      conUbicacion(v, req);
       if (!v.lugar || vacio(v.lugar.lat)) falla(400, 'Permití la ubicación en tu teléfono, o completá tu domicilio en tu perfil', { completarCiudad: true });
       l = l.filter(p => p.autorTipo === 'vendedor');
       await precargar([], l.map(p => p.autorId));
@@ -869,8 +917,12 @@ function crearApp(deps) {
     return { publicacion: await hidratar(pub, v.lugar) };
   });
 
-  const vendedoresActivos = () => memo.usar('vendedores', MIN, async () =>
-    (await bd.consultar('perfilesPublicos', { donde: { tipo: 'vendedor', activo: true }, limite: 500 })).map(d => ({ id: d.id, ...d.datos })));
+  // Vendedores de Revende Ways y clientes que eligieron "Vendedor" en su perfil.
+  const vendedoresActivos = () => memo.usar('vendedores', MIN, async () => {
+    const [a, b] = await Promise.all([bd.consultar('perfilesPublicos', { donde: { tipo: 'vendedor', activo: true }, limite: 500 }),
+      bd.consultar('perfilesPublicos', { donde: { tipo: 'cliente', rol: 'vendedor', activo: true }, limite: 500 })]);
+    return [...a, ...b].map(d => ({ id: d.id, ...d.datos }));
+  });
   ruta('GET', '/vendedores', async ({ req, q }) => {
     const v = await miembro(req);
     let l = await vendedoresActivos();
@@ -1007,6 +1059,10 @@ function crearApp(deps) {
     let me;
     if (await bd.crear(r, { objeto, perfil: quien, uid: v.s.uid, creadoEn: Date.now() })) { await bd.sumar('contadoresRed/' + objeto, { total: 1 }); me = true; }
     else { await bd.borrar(r); await bd.sumar('contadoresRed/' + objeto, { total: -1 }); me = false; }
+    if (me) {
+      const t = b.que === 'tienda' ? (await tiendasDe(pf.uid, await usuarioRW(pf.uid))).find(x => x.id === limpio(b.tienda, 60)) : null;
+      await Promise.all([sumarAfinidad(v.s.uid, pf.id, 2), avisar(pf.uid, quien, b.que === 'foto' ? 'megusta_foto' : 'megusta_tienda', t ? { tienda: t.id, tiendaNombre: t.nombre, vendedor: pf.id } : { vendedor: pf.id }, objeto)]);
+    }
     const c = await bd.leer('contadoresRed/' + objeto);
     return { meGusta: me, total: Math.max(0, num(c && c.total)) };
   });
@@ -1133,11 +1189,13 @@ function crearApp(deps) {
       Object.assign(r, { ciudad: '', provincia: t('provincia'), ciudadClave: '', lat: null, lon: null }, await ubicarDomicilio(t('direccion'), t('ciudad'), t('provincia')));
     }
     for (const k of ['nombre', 'apellido']) if (r[k] !== undefined && r[k].length < 2) falla(400, `Completá tu ${k}`, { campo: k });
+    // Cliente o Vendedor: solo clasifica para buscar mejor; todos pueden comprar y vender.
+    if (b.rol !== undefined) r.rol = b.rol === 'vendedor' ? 'vendedor' : 'cliente';
     return r;
   }
   async function publicarFichaCliente(id, uid, c) {
     await bd.guardar('perfilesPublicos/' + id, { tipo: 'cliente', uid, nombre: c.nombre, apellido: c.apellido, foto: fotoCliente(c, await usuarioRW(uid)), ciudad: c.ciudad || '',
-      provincia: c.provincia || '', ciudadClave: c.ciudadClave || '', activo: true });
+      provincia: c.provincia || '', ciudadClave: c.ciudadClave || '', rol: c.rol === 'vendedor' ? 'vendedor' : 'cliente', activo: true });
     memo.borrar('p:' + id);
   }
   async function verCuenta(s, c) {
@@ -1197,6 +1255,7 @@ function crearApp(deps) {
     await bd.guardar(rutaCliente, r);
     const nuevo = { ...c, ...r };
     await publicarFichaCliente(c.perfilId, s.uid, nuevo);
+    if (r.rol !== undefined) memo.borrar('vendedores');
     return verCuenta(s, nuevo);
   });
   ruta('DELETE', '/cuenta', async ({ req }) => {
@@ -1209,6 +1268,8 @@ function crearApp(deps) {
     const [coms, guard] = await Promise.all([bd.consultar('comentariosRed', { donde: { uid: s.uid }, limite: 1000 }), bd.consultar('guardadosRed', { donde: { uid: s.uid }, limite: 500 })]);
     await Promise.all([...coms.filter(d => d.datos.estado === 'activo').map(d => Promise.all([bd.guardar('comentariosRed/' + d.id, { estado: 'borrado', texto: '' }), bd.sumar('publicaciones/' + d.datos.publicacion, { comentarios: -1 })])),
       ...guard.map(d => bd.borrar('guardadosRed/' + d.id))]);
+    const avisos = await bd.consultar('notificacionesRed', { donde: { uid: s.uid }, limite: 500 });
+    await Promise.all([...avisos.map(d => bd.borrar('notificacionesRed/' + d.id)), bd.borrar('afinidadRed/' + s.uid)]);
     await Promise.all([bd.borrar(rutaCliente), bd.borrar('interesesCliente/' + s.uid), bd.borrar('perfilesPublicos/' + c.perfilId), bd.guardar('vinculosRed/' + s.uid, { cliente: null })]);
     memo.borrar('p:' + c.perfilId); memo.borrar('recientes');
     return { eliminada: true, esVendedor: esVendedor(await usuarioRW(s.uid)) };
@@ -1415,6 +1476,7 @@ function crearApp(deps) {
       `${DOMINIO_RED}/p/${pub.id}`].join('\n');
     fondo(bd.guardar('consultasRed/' + idReciente(), { publicacion: pub.id, comprador: s.uid, vendedorUid: pub.uid, items: lineas.map(l => ({ pid: l.x.pid, variante: l.variante, cantidad: l.cantidad, precio: l.x.precio })), creadoEn: Date.now() }));
     fondo(sumarInteraccion(pub, s.uid, 'compra', 5));
+    await Promise.all([sumarAfinidad(s.uid, pub.autorId, 3), avisar(pub.uid, c.perfilId, 'consulta', { pub: pub.id, titulo: tituloPub(pub) })]);
     return { whatsapp: `https://wa.me/${tel}?text=${encodeURIComponent(msg)}` };
   });
 
@@ -1444,6 +1506,7 @@ function crearApp(deps) {
     if (await bd.leer(r)) { await bd.borrar(r); return { guardado: false }; }
     await limitar(v.s.uid, 'guardar', 120);
     await bd.guardar(r, { uid: v.s.uid, publicacion: pub.id, ref, creadoEn: Date.now() });
+    await sumarAfinidad(v.s.uid, pub.autorId, 3);
     return { guardado: true };
   });
   ruta('GET', '/guardados', async ({ req }) => {
@@ -1475,6 +1538,7 @@ function crearApp(deps) {
     if (await bd.crear(r, { publicacion: pub.id, perfil: quien, uid: v.s.uid, creadoEn: Date.now() })) { await bd.sumar('publicaciones/' + pub.id, { meGusta: 1 }); me = true; }
     else { await bd.borrar(r); await bd.sumar('publicaciones/' + pub.id, { meGusta: -1 }); me = false; }
     memo.borrar('pub:' + pub.id);
+    if (me) await Promise.all([sumarAfinidad(v.s.uid, pub.autorId, 2), avisar(pub.uid, quien, 'megusta_pub', { pub: pub.id, titulo: tituloPub(pub) }, pub.id)]);
     return { meGusta: me, total: Math.max(0, num(pub.meGusta) + (me ? 1 : -1)) };
   });
   ruta('GET', '/megusta', async ({ req, q }) => {
@@ -1513,6 +1577,7 @@ function crearApp(deps) {
     const id = idReciente(), d = { publicacion: pub.id, uid: v.s.uid, autorId: quien, texto, creadoEn: Date.now(), estado: 'activo', denuncias: 0 };
     await bd.guardar('comentariosRed/' + id, d);
     await bd.sumar('publicaciones/' + pub.id, { comentarios: 1 }); memo.borrar('pub:' + pub.id);
+    await Promise.all([sumarAfinidad(v.s.uid, pub.autorId, 1), avisar(pub.uid, quien, 'comentario', { pub: pub.id, titulo: tituloPub(pub), texto: texto.slice(0, 80) })]);
     return { comentario: await comentarioPublico(id, d, v, pub), total: Math.max(0, num(pub.comentarios)) + 1 };
   });
   ruta('DELETE', '/comentarios/:id', async ({ req, p }) => {
@@ -1794,7 +1859,7 @@ function crearApp(deps) {
     if (!d.entregadoEn) falla(409, 'Podés calificar cuando recibas el pedido');
     const n = Number(b.estrellas);
     if (!Number.isInteger(n) || n < 1 || n > 5) falla(400, 'Elegí entre 1 y 5 estrellas');
-    const nueva = await bd.crear('calificaciones/' + p.id, { vendedorPerfil: d.vendedorPerfil, clienteNombre: `${c.nombre} ${c.apellido.slice(0, 1)}.`, estrellas: n, comentario: limpio(b.comentario, 300), creadoEn: Date.now() });
+    const nueva = await bd.crear('calificaciones/' + p.id, { vendedorPerfil: d.vendedorPerfil, clienteNombre: `${c.nombre} ${c.apellido}`, estrellas: n, comentario: limpio(b.comentario, 300), creadoEn: Date.now() });
     if (!nueva) falla(409, 'Ya calificaste esta compra');
     await bd.sumar('perfilesPublicos/' + d.vendedorPerfil, { estrellasSuma: n, estrellasCant: 1 });
     await bd.guardar('pedidosRed/' + p.id, { calificado: n });
@@ -1964,6 +2029,79 @@ function crearApp(deps) {
       cuerpo = r.body;
     } else falla(404, 'Sin imagen');
     return new Response(cuerpo, { headers: { 'Content-Type': tipo, 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'" } });
+  });
+  // Vendedores para vos: según intereses, afinidad y cercanía, con fotos de su catálogo.
+  ruta('GET', '/sugeridos', async ({ req }) => {
+    const v = await visitante(req);
+    if (v.s) conUbicacion(v, req);
+    const mios = v.s ? [v.c && v.c.perfilId, (await vinculo(v.s.uid)).vendedor].filter(Boolean) : [];
+    const [af, int] = await Promise.all([afinidadDe(v.s && v.s.uid), v.s ? bd.leer('interesesCliente/' + v.s.uid).then(x => x || {}) : {}]);
+    const pubs = (await recientes()).filter(p => p.tipo !== 'cliente' && !mios.includes(p.autorId) && !v.bloqueados.includes(p.autorId));
+    await precargar([], pubs.map(p => p.autorId));
+    const g = new Map();
+    for (const p of pubs) {
+      const x = g.get(p.autorId) || { fotos: [], pts: 0, n: 0, rubros: new Set() };
+      const prods = p.propios ? p.propios.map(y => ({ nombre: y.nombre, imagen: (y.fotos || [])[0] })) : (p.productos || []).map(y => ({ nombre: y.nombre, imagen: y.imagen, cat: y.cat }));
+      for (const y of prods) {
+        if (y.imagen && x.fotos.length < 4 && !x.fotos.includes(y.imagen)) x.fotos.push(y.imagen);
+        if (x.pts < 10) x.pts += Math.min(3, puntaje(y, int, null, null));
+      }
+      x.rubros.add(p.tienda ? nombreCat(p.tienda) : 'Productos propios');
+      x.n++; g.set(p.autorId, x);
+    }
+    const l = [];
+    for (const [id, x] of g) {
+      const pf = await perfilPorId(id);
+      if (!pf || !x.fotos.length) continue;
+      const a = af[id], d = v.lugar ? km(v.lugar, pf) : null;
+      const pts = Math.min(10, x.pts) + (a ? Math.min(10, enfriar(a.p, a.t)) : 0) + (v.lugar && v.lugar.ciudadClave && v.lugar.ciudadClave === pf.ciudadClave ? 3 : d !== null && d < 60 ? 2 : 0) + Math.min(2, x.n / 3);
+      l.push({ pts, id, item: { vendedor: tarjeta(pf, v.lugar), fotos: x.fotos, publicaciones: x.n, rubros: [...x.rubros].slice(0, 2) } });
+    }
+    return { vendedores: l.sort((a, b) => b.pts - a.pts || (a.id < b.id ? -1 : 1)).slice(0, 8).map(x => x.item) };
+  });
+  // Compartir se hace en el teléfono: la página avisa para que llegue la notificación.
+  ruta('POST', '/compartidos', async ({ req }) => {
+    const v = await visitante(req), b = await cuerpo(req);
+    if (!v.s) return { ok: true };
+    const quien = v.c ? v.c.perfilId : (await vinculo(v.s.uid)).vendedor;
+    if (!quien) return { ok: true };
+    await limitar(v.s.uid, 'compartir', 100);
+    if (b.publicacion) {
+      const pub = await pubPorId(b.publicacion);
+      if (!pub || pub.estado !== 'activa') return { ok: true };
+      await Promise.all([sumarInteraccion(pub, v.s.uid, 'compartir', 3), sumarAfinidad(v.s.uid, pub.autorId, 3), avisar(pub.uid, quien, 'compartio_pub', { pub: pub.id, titulo: tituloPub(pub) }, pub.id)]);
+    } else if (b.vendedor && b.tienda) {
+      const pf = await perfilPorId(b.vendedor);
+      if (!pf || pf.tipo !== 'vendedor') return { ok: true };
+      const t = (await tiendasDe(pf.uid, await usuarioRW(pf.uid))).find(x => x.id === limpio(b.tienda, 60));
+      if (!t) return { ok: true };
+      await Promise.all([sumarAfinidad(v.s.uid, pf.id, 3), avisar(pf.uid, quien, 'compartio_tienda', { tienda: t.id, tiendaNombre: t.nombre, vendedor: pf.id }, pf.id + '_' + t.id)]);
+    }
+    return { ok: true };
+  });
+  ruta('GET', '/notificaciones', async ({ req }) => {
+    const v = await miembro(req);
+    const l = await bd.consultar('notificacionesRed', { donde: { uid: v.s.uid }, limite: 60 });
+    await precargar([], l.map(d => d.datos.de));
+    const notificaciones = [];
+    for (const d of l) {
+      const a = await perfilPorId(d.datos.de);
+      if (!a || v.bloqueados.includes(a.id)) continue;
+      const x = d.datos;
+      notificaciones.push({ id: d.id, accion: x.accion, leida: !!x.leida, creadoEn: x.creadoEn, autor: tarjeta(a), pub: x.pub || '', titulo: x.titulo || '', tienda: x.tienda || '', tiendaNombre: x.tiendaNombre || '', vendedor: x.vendedor || '', texto: x.texto || '' });
+    }
+    return { notificaciones, sinLeer: notificaciones.filter(x => !x.leida).length };
+  });
+  ruta('GET', '/notificaciones/cuantas', async ({ req }) => {
+    const s = await sesion(req, false);
+    if (!s) return { sinLeer: 0 };
+    return { sinLeer: (await bd.consultar('notificacionesRed', { donde: { uid: s.uid, leida: false }, limite: 99 })).length };
+  });
+  ruta('POST', '/notificaciones/leidas', async ({ req }) => {
+    const s = await sesion(req);
+    const l = await bd.consultar('notificacionesRed', { donde: { uid: s.uid, leida: false }, limite: 200 });
+    await Promise.all(l.map(d => bd.guardar('notificacionesRed/' + d.id, { leida: true })));
+    return { ok: true };
   });
   return { atender, vistaPrevia };
 }
