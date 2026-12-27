@@ -8,34 +8,34 @@ Plataforma aparte, conectada a los vendedores, precios, stock, combos, sociedade
 
 | Archivo | Para qué |
 | --- | --- |
-| `publico/redsocial.html` | Inicio, buscador, perfiles, tiendas, compra, pedidos, sociedades y mi perfil |
-| `publico/registro.html` | Crear cuenta, ingresar, recuperar contraseña y datos de envío |
+| `publico/redsocial.html` | Todo en un solo archivo: inicio, buscador, perfiles, tiendas, compra, pedidos, sociedades, mi perfil y, con `?pagina=registro`, crear cuenta, ingresar, recuperar contraseña y datos de envío. Trae adentro sus estilos, funciones y la demostración. Se edita directamente |
+| `publico/registro.html` | Solo redirige a `redsocial.html?pagina=registro`, para que sigan andando los enlaces viejos |
 | `publico/moderacion.html` | Revisar publicaciones denunciadas, con clave |
 | `publico/publicador.js` | Publicar y administrar publicaciones desde `perfil.html`, con una línea |
 | `publico/perfil-ejemplo.html` | Solo demostración: cómo se ve `publicador.js` dentro de `perfil.html`. Se puede borrar |
 | `publico/config.js` | Modo demostración o real, y datos públicos de Firebase |
-| `publico/comun.js`, `publico/estilos.css` | Funciones y diseño compartidos |
+| `publico/comun.js`, `publico/estilos.css` | Funciones y diseño de `moderacion.html` y `perfil-ejemplo.html` (`redsocial.html` tiene su propia copia adentro) |
 | `publico/demo.js` | Modo demostración. Se genera con `npm run demo`; no editar a mano |
 | `src/index.js`, `src/redsocial_worker.js` | Servidor (Cloudflare Worker) |
 | `src/catalogo.json` | Catálogo. Viene vacío; se arma con el importador |
 | `src/demo.js`, `src/demo_datos.js` | Datos inventados de la demostración y de las pruebas |
 | `herramientas/importar-catalogo.html` | Arma `catalogo.json` a partir de `tienda.html` |
 | `pruebas/servidor.test.js` | 32 pruebas del servidor: `npm test` |
-| `unico/redsocial.html` | La red completa en un solo archivo, con el registro y la demostración adentro. Se genera con `npm run unico`; no editar a mano |
-| `unico/redsocialworker.js` | El Worker en un solo archivo, por si se pega a mano en Cloudflare |
+| `herramientas/unificar.mjs` | Renueva la demostración que va dentro de `redsocial.html`. Se corre con `npm run unico` cada vez que cambia algo en `src/` |
+| `unico/redsocialworker.js` | El Worker en un solo archivo, por si se pega a mano en Cloudflare. Se genera con `npm run unico` |
 | `PROMPT_DESARROLLADOR.md` | Pedido completo para conectar `perfil.html`, con diagnóstico previo |
 | `PLAN_INTEGRACION.md` | Qué tocar en los archivos de Revende Ways, para hacer con el desarrollador |
 
 ## Ver la demostración
 
-Viene con `demo: true` en `publico/config.js`: funciona sin Firebase ni servidor, con personas y pedidos inventados.
+`publico/config.js` viene en modo real (`demo: false`). Para ver la demostración, abrí `redsocial.html` sin `config.js` al lado, o poné `demo: true` en `config.js`: funciona sin Firebase ni servidor, con personas y pedidos inventados.
 
 ```
 npm install
 npm run dev
 ```
 
-Abrí la dirección que muestra la consola. En `registro.html` hay botones para ver qué pasa si entra una vendedora y cómo publica desde su perfil.
+Abrí la dirección que muestra la consola. En `redsocial.html?pagina=registro` hay un botón para ver qué pasa si entra una vendedora; `perfil-ejemplo.html` muestra cómo publica desde su perfil.
 
 ## Pasar a modo real
 
@@ -59,7 +59,7 @@ No abras la red al público hasta terminar las etapas 1 a 3 de `PLAN_INTEGRACION
 ## Qué lee y qué escribe
 
 - **Solo lee:** `usuarios`, sus combos, sociedades, stock, variantes y tiendas inhabilitadas, más el catálogo y los precios en vivo.
-- **Escribe en colecciones nuevas:** `clientesRed`, `vinculosRed`, `perfilesPublicos`, `publicaciones`, `pedidosRed`, `clavesRed`, `calificaciones`, `interesesCliente`, `denuncias`, `limitesRed`, `indicesRed`, `interaccionesRed`.
+- **Escribe en colecciones nuevas:** `usuarioswayshop` (clientes; antes `clientesRed`, que se sigue leyendo para no perder cuentas viejas), `vinculosRed`, `perfilesPublicos`, `publicaciones`, `pedidosRed`, `clavesRed`, `calificaciones`, `interesesCliente`, `denuncias`, `limitesRed`, `indicesRed`, `interaccionesRed`.
 - **Los pedidos** los guarda `workerwebcliente`, igual que los de `tienda.html`.
 - **El navegador nunca recibe** precio mayorista, margen, código de vendedor, correo, CUIT ni dirección de otra persona. El WhatsApp del vendedor aparece recién al confirmar una compra.
 
@@ -67,9 +67,9 @@ No abras la red al público hasta terminar las etapas 1 a 3 de `PLAN_INTEGRACION
 
 | | Sin sesión | Cliente registrado | Vendedor de Revende Ways |
 | --- | --- | --- | --- |
-| Ver el inicio | Sí | Sí | Sí, sin sesión |
-| Buscar, ver perfiles, tiendas y sociedades | No | Sí | No con su cuenta de vendedor |
-| Comprar, publicar, calificar, denunciar | No | Sí | No con su cuenta de vendedor |
+| Ver el inicio | Sí | Sí | Sí |
+| Buscar, ver perfiles, tiendas y sociedades | No | Sí | Sí |
+| Comprar, publicar, calificar, denunciar | No | Sí | Sí, si además crea su cuenta de cliente con la misma cuenta (nunca a sí mismo) |
 | Publicar combos, promociones y productos | No | No | Sí, desde `perfil.html` |
 
 Estas reglas se cumplen en el servidor, no solo en la pantalla.
