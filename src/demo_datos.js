@@ -44,7 +44,10 @@ const vend = (codigoVendedor, nombre, apellido, ciudad, provincia, tel, mas = {}
 export const usuarios = {
   ven_lucia: vend('RW-DEMO1', 'Lucía', 'Ferreyra', 'Bahía Blanca', 'Buenos Aires', '2910000001', {
     configTiendaAll: { perfumes: margen(60, 'Aromas de Lucía'), calzados: margen(40, 'Pisadas BB') },
-    promocionesTienda: { perfumes: { nombre: 'Semana del perfume', activo: true, rangos: [{ de: 0, hasta: 30000, porcentaje: 15 }] } } }),
+    promocionesTienda: { perfumes: { nombre: 'Semana del perfume', activo: true, rangos: [{ de: 0, hasta: 30000, porcentaje: 15 }] } },
+    // Colores de "Configurar mi tienda", como los guarda Revende Ways.
+    coloresTiendaPorCat: { perfumes: '#DD5FBB' },
+    coloresExtraTienda: { perfumes: { colorFondo: '#FDF2F8', colorContorno: '#DD5FBB', colorNombre: '#1A1A1A', colorPrecio: '#0066FF' } } }),
   ven_martin: vend('RW-DEMO2', 'Martín', 'Sosa', 'Bahía Blanca', 'Buenos Aires', '2910000002', { configTiendaAll: { calzados: margen(52), bazar: margen(45, 'Casa Sosa') } }),
   ven_carla: vend('RW-DEMO3', 'Carla', 'Medina', 'Punta Alta', 'Buenos Aires', '2932000003', { configTiendaAll: { belleza: margen(70, 'Carla Makeup'), perfumes: margen(48) } }),
   ven_diego: vend('RW-DEMO4', 'Diego', 'Ríos', 'La Plata', 'Buenos Aires', '2210000004', { configTiendaAll: { multishop: margen(55, 'Todo Ríos'), indumentaria: margen(50) } }),
