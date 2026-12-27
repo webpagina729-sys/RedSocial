@@ -263,11 +263,14 @@ test('un vendedor también puede registrarse y usar la red como cliente, además
   // Desde perfil.html sigue publicando como vendedora, sin que se mezcle con su actividad de clienta.
   assert.equal((await x.api('POST', '/publicaciones', { uid: 'ven_lucia', body: { como: 'vendedor', tipo: 'productos', tienda: 'calzados', productos: [{ cat: 'calzados', id: 1 }], texto: 'x' } })).s, 200);
 });
-test('sin sesión solo se ve el inicio', async () => {
+test('sin sesión se ve el inicio y lo que llega por un enlace compartido; nada más', async () => {
   const x = armar();
   assert.equal((await x.api('GET', '/inicio', { uid: null })).s, 200);
-  const leer = ['/vendedores', '/sociedades', '/buscar?q=zapatilla', '/buscar/productos?q=zapatilla', '/perfil/vdemolucia01', '/perfil/vdemolucia01/publicaciones', '/perfil/vdemolucia01/opiniones', '/perfil/vdemolucia01/tienda/calzados', '/combo/' + PUB_COMBO, '/publicacion/' + PUB_COMBO,
-    '/producto?vendedor=vdemolucia01&tienda=calzados&cat=calzados&id=1', '/inicio?zona=ciudad', '/inicio?zona=cercanos', '/mis-pedidos', '/recomendados', '/cuenta'];
+  // Un enlace compartido (publicación, tienda, detalle del producto) se ve sin cuenta.
+  for (const r of ['/publicacion/' + PUB_COMBO, '/combo/' + PUB_COMBO, '/perfil/vdemolucia01', '/perfil/vdemolucia01/tienda/calzados', '/producto?vendedor=vdemolucia01&tienda=calzados&cat=calzados&id=1'])
+    for (const uid of [null, 'sin_registro']) assert.equal((await x.api('GET', r, { uid })).s, 200, r + ' ' + uid);
+  const leer = ['/vendedores', '/sociedades', '/buscar?q=zapatilla', '/buscar/productos?q=zapatilla', '/perfil/vdemolucia01/publicaciones', '/perfil/vdemolucia01/opiniones',
+    '/inicio?zona=ciudad', '/inicio?zona=cercanos', '/mis-pedidos', '/recomendados', '/cuenta'];
   for (const r of leer) assert.equal((await x.api('GET', r, { uid: null })).s, 401, r);
   for (const r of leer.slice(0, -1)) assert.ok((await x.api('GET', r, { uid: 'sin_registro' })).s >= 401, 'sin registro ' + r);
   for (const [m, r] of [['POST', '/comprar'], ['POST', '/publicaciones'], ['POST', '/fotos'], ['POST', '/denuncias'], ['POST', '/bloqueos'], ['POST', '/intereses'], ['PATCH', '/cuenta'], ['DELETE', '/cuenta'], ['POST', '/pedidos/1234567890123abcdef/entregado'], ['POST', '/pedidos/1234567890123abcdef/calificar'], ['PATCH', '/publicaciones/' + PUB_COMBO], ['DELETE', '/publicaciones/' + PUB_COMBO]]) {
@@ -376,4 +379,231 @@ test('stock: si se apaga mientras el cliente compra, no se vende', async () => {
   await x.bd.guardar('configuracionGlobal/stockGlobal', { calzados: { 1: false } });
   const r = await x.api('POST', '/comprar', { uid: 'cli_ana', body: compra() });
   assert.equal(r.ok, false); assert.equal(r.sinStock, true);
+});
+
+// ── Etapa 1: conexión con Revende Ways ───────────────────────────
+test('mi perfil: foto de Revende Ways vinculada, la propia gana, y mis tiendas', async () => {
+  const FOTO = 'https://pub-prueba.r2.dev/perfiles/ven_lucia/foto-1.jpg';
+  const x = armar({ 'usuarios/ven_lucia': { ...base['usuarios/ven_lucia'], fotoPerfil: FOTO } });
+  const a = await x.api('POST', '/cuenta', { uid: 'ven_lucia', body: alta });
+  assert.equal(a.s, 200, a.error);
+  assert.equal(a.cuenta.foto, FOTO); assert.equal(a.cuenta.fotoDeRevendeWays, true);
+  // La ficha pública de clienta (la que se ve en sus publicaciones) también la tiene.
+  assert.equal((await x.bd.leer('perfilesPublicos/' + a.cuenta.perfilId)).foto, FOTO);
+  // Tiendas guardadas de Revende Ways, con su perfil de vendedora para "Ver tienda" y sin datos privados.
+  assert.ok(a.tiendas && a.tiendas.vendedor && a.tiendas.lista.length >= 2);
+  assert.ok(a.tiendas.lista.every(t => t.id && t.nombre && t.categoria && 'activa' in t && 'promocion' in t));
+  assert.ok(a.tiendas.lista.some(t => t.promocion));
+  assert.ok(!/rangos|porcentaje|codigoVendedor/.test(JSON.stringify(a.tiendas)));
+  // Si cambia la foto en Revende Ways, se ve sola.
+  const FOTO2 = FOTO.replace('foto-1', 'foto-2');
+  await x.bd.guardar('usuarios/ven_lucia', { fotoPerfil: FOTO2 });
+  await new Promise(r => setTimeout(r, 25));
+  const b = await armar({ 'usuarios/ven_lucia': { ...base['usuarios/ven_lucia'], fotoPerfil: FOTO2 } }).api('POST', '/cuenta', { uid: 'ven_lucia', body: alta });
+  assert.equal(b.cuenta.foto, FOTO2);
+  // Una foto propia subida en Wayshop gana; las direcciones que no son https no se aceptan.
+  const propia = `/fotos/${a.cuenta.perfilId}/yo.jpg`;
+  assert.equal((await x.api('PATCH', '/cuenta', { uid: 'ven_lucia', body: { foto: propia } })).cuenta.foto, propia);
+  const y = armar({ 'usuarios/ven_lucia': { ...base['usuarios/ven_lucia'], fotoPerfil: 'http://inseguro/x.jpg' } });
+  assert.equal((await y.api('POST', '/cuenta', { uid: 'ven_lucia', body: alta })).cuenta.foto, '');
+  // Una clienta que no es de Revende Ways no tiene tiendas.
+  assert.equal((await conCliente(armar())).tiendas, null);
+  // El perfil público de la vendedora muestra sus tiendas con la promoción.
+  const pf = await x.api('GET', '/perfil/vdemolucia01');
+  assert.ok(pf.tiendas.some(t => t.promocion));
+});
+test('publicaciones al día como tienda.html: nombre, foto, combo y promoción', async () => {
+  const cambiado = structuredClone(catalogo);
+  const p1 = cambiado.calzados.find(p => p.id === 1); p1.nombre = 'Zapatilla NUEVO NOMBRE'; p1.imagen = 'https://img.prueba/nueva.jpg'; p1.caracteristicas = ['Nueva característica'];
+  const combo = { ...base['usuarios/ven_lucia/combos/combo_demo1'], nombre: 'Combo renombrado' };
+  const x = armar({ 'usuarios/ven_lucia/combos/combo_demo1': combo }, { catalogoBase: async () => cambiado });
+  const r = await x.api('GET', '/publicacion/' + PUB_COMBO);
+  assert.equal(r.s, 200);
+  const prod = r.publicacion.productos.find(p => Number(p.id) === 1);
+  assert.equal(prod.nombre, 'Zapatilla NUEVO NOMBRE'); assert.equal(prod.imagen, 'https://img.prueba/nueva.jpg'); assert.deepEqual(prod.caracteristicas, ['Nueva característica']);
+  assert.equal(r.publicacion.combo.nombre, 'Combo renombrado');
+  // Si el combo cambia sus productos, se ven los de ahora.
+  const otro = armar({ 'usuarios/ven_lucia/combos/combo_demo1': { ...combo, productos: [combo.productos[0]] } });
+  assert.equal((await otro.api('GET', '/publicacion/' + PUB_COMBO)).publicacion.productos.length, 1);
+});
+test('catálogo base automático: lee tienda.html, guarda copia y resiste errores', async () => {
+  const { dependencias } = worker._interno;
+  const r2 = new Map();
+  const FOTOS = { async get(k) { return r2.has(k) ? { json: async () => JSON.parse(r2.get(k)) } : null; }, async put(k, v) { r2.set(k, v); } };
+  const tienda = n => 'const PERFUMES_DATA = [' + Array.from({ length: n }, (_, i) => `{ id: ${i + 1}, nombre: "Perfume ${i + 1}", precio: ${1000 + i}, precioCosto: 1, imagen: "p${i}.jpg" }`).join(',') + '];';
+  const original = globalThis.fetch;
+  try {
+    let respuesta = () => new Response(tienda(10));
+    globalThis.fetch = async u => { assert.match(String(u), /tienda\.html/); return respuesta(); };
+    const d = () => dependencias({ FOTOS, FIREBASE_PROJECT_ID: 'x' }, {});
+    let c = await d().catalogoBase();
+    assert.equal(c.perfumes.length, 10); assert.ok(!('precioCosto' in c.perfumes[0]));
+    assert.equal(c.perfumes[0].imagen, 'https://tutiendapropia.revendeways.shop/p0.jpg');
+    assert.ok(r2.has('sistema/catalogo-base.json'));
+    // Si tienda.html no responde, sigue con la última copia buena.
+    respuesta = () => new Response('caído', { status: 503 });
+    assert.equal((await d().catalogoBase()).perfumes.length, 10);
+    // Si de golpe trae muchos menos productos, no la usa.
+    respuesta = () => new Response(tienda(2));
+    assert.equal((await d().catalogoBase()).perfumes.length, 10);
+    // Sin copia ni tienda.html, usa src/catalogo.json.
+    r2.clear(); respuesta = () => { throw new Error('sin red'); };
+    assert.deepEqual(await dependencias({ FOTOS }, { perfumes: [{ id: 9 }] }).catalogoBase(), { perfumes: [{ id: 9 }] });
+  } finally { globalThis.fetch = original; }
+});
+
+// ── Etapa 2: enlaces públicos y compartir ────────────────────────
+const conFotos = () => armar({}, { catalogoBase: async () => { const c = structuredClone(catalogo); for (const l of Object.values(c)) for (const p of l) { p.imagen = `https://img.prueba/${p.id}.jpg`; p.imagenes = [p.imagen]; } return c; } });
+test('vista previa para WhatsApp y Facebook: título, precio, foto y nada privado', async () => {
+  const x = conFotos(), { etiquetasVista, paginaCompartida } = worker._interno;
+  const v = await x.app.vistaPrevia('/p/' + PUB_COMBO, 'https://wayshop.prueba');
+  assert.ok(v && /Combo doble zapatilla · \$92\.000/.test(v.titulo), v && v.titulo);
+  assert.match(v.imagen, /^https:\/\//); assert.equal(v.url, 'https://wayshop.prueba/p/' + PUB_COMBO);
+  const t = await x.app.vistaPrevia('/t/vdemolucia01/perfumes', 'https://wayshop.prueba');
+  assert.ok(t && t.titulo && /Perfumer/.test(t.descripcion));
+  assert.equal(await x.app.vistaPrevia('/p/noexiste123', 'https://w'), null);
+  assert.equal(await x.app.vistaPrevia('/t/vdemolucia01/inventada', 'https://w'), null);
+  const html = etiquetasVista({ titulo: '<script>"x"', descripcion: 'a & b', imagen: 'https://i/x.jpg', url: 'https://w/p/1' });
+  assert.ok(html.includes('&lt;script&gt;&quot;x&quot; | Wayshop') && !html.includes('<script>'));
+  assert.ok(html.includes('og:image') && html.includes('og:url'));
+  for (const m of ['RW-DEMO', 'ven_lucia', '291000', 'inversion', 'ganancia']) assert.ok(!JSON.stringify([v, t]).includes(m), m);
+  // La página compartida: la misma página, con la vista previa y config.js desde la raíz.
+  const ASSETS = { fetch: async r => { assert.equal(new URL(r.url).pathname, '/redsocial'); return new Response('<html><head><title>Viejo</title><script src="config.js"></script></head></html>', { headers: { 'Content-Type': 'text/html' } }); } };
+  const r = await paginaCompartida(new Request('https://w/p/x1234567'), { ASSETS }, {}, {}, new URL('https://w/p/x1234567'));
+  const cuerpo = await r.text();
+  assert.equal(r.status, 404); assert.ok(cuerpo.includes('src="/config.js"') && cuerpo.includes('og:title') && !cuerpo.includes('Viejo'));
+});
+test('imagen para la historia de Instagram: solo de esa publicación o perfil', async () => {
+  const x = conFotos(), original = globalThis.fetch, pedidas = [];
+  try {
+    globalThis.fetch = async u => { pedidas.push(String(u)); return new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'image/jpeg' } }); };
+    const r = await x.app.atender(new Request('https://red.prueba/api/imagen?pub=' + PUB_COMBO, { headers: { Origin: 'https://red.prueba' } }));
+    assert.equal(r.status, 200); assert.equal(r.headers.get('Content-Type'), 'image/jpeg'); assert.equal(r.headers.get('Access-Control-Allow-Origin'), 'https://red.prueba');
+    assert.deepEqual([...new Uint8Array(await r.arrayBuffer())], [1, 2, 3]);
+    assert.equal(pedidas.length, 1); assert.match(pedidas[0], /^https:\/\//);
+    assert.equal((await x.api('GET', '/imagen?pub=noexiste1', { uid: null })).s, 404);
+    assert.equal((await x.api('GET', '/imagen?u=https://otro.sitio/x.jpg', { uid: null })).s, 404);
+    globalThis.fetch = async () => new Response('<html>', { headers: { 'Content-Type': 'text/html' } });
+    assert.equal((await x.api('GET', '/imagen?pub=' + PUB_COMBO, { uid: null })).s, 404);
+  } finally { globalThis.fetch = original; }
+});
+
+// ── Etapa 3: red social de ventas ────────────────────────────────
+const FOTO_DEMO = 'data:image/png;base64,iVBORw0KGgo=';
+const propio = (mas = {}) => ({ nombre: 'Remera estampada', descripcion: 'Algodón peinado.\nLavar con agua fría.', caracteristicas: ['100% algodón', ' '], variantes: { tipo: 'talles', opciones: ['S', 'M', 'M', 'L'] }, precio: 15000, antes: 18000, fotos: [FOTO_DEMO], ...mas });
+const venta = async (x, uid = 'cli_ana', mas = {}) => { const r = await x.api('POST', '/publicaciones', { uid, body: { tipo: 'venta', titulo: 'Remeras', texto: 'Hago envíos', productos: [propio(mas)] } }); assert.equal(r.s, 200, r.error); return r.publicacion; };
+test('vender sin ser de Revende Ways: publicar, validar, agregar productos y stock', async () => {
+  const x = armar(); await conCliente(x);
+  const p = await venta(x);
+  assert.equal(p.tipo, 'venta'); assert.equal(p.titulo, 'Remeras'); assert.equal(p.propios.length, 1);
+  const r = p.propios[0];
+  assert.deepEqual(r.caracteristicas, ['100% algodón']); assert.deepEqual(r.variantes, { tipo: 'talles', opciones: ['S', 'M', 'L'] });
+  assert.equal(r.pct, 17); assert.equal(r.estado, 'ok'); assert.ok(r.descripcion.includes('\n'));
+  // Validaciones del servidor
+  for (const [mas, campo] of [[{ nombre: 'x' }, 'nombre'], [{ precio: 0 }, 'precio'], [{ fotos: [] }, 'fotos'], [{ fotos: ['https://otro.sitio/a.jpg'] }, 'fotos']])
+    assert.equal((await x.api('POST', '/publicaciones', { uid: 'cli_ana', body: { tipo: 'venta', productos: [propio(mas)] } })).campo, campo);
+  // "Agregar nuevo producto": solo quien publicó
+  assert.equal((await x.api('POST', `/publicaciones/${p.id}/productos`, { uid: 'cli_dos', body: propio() })).s, 403);
+  let a = await x.api('POST', `/publicaciones/${p.id}/productos`, { uid: 'cli_ana', body: propio({ nombre: 'Buzo', variantes: { tipo: 'colores', opciones: ['Negro'] } }) });
+  assert.equal(a.publicacion.propios.length, 2);
+  const ref = 'p:' + a.publicacion.propios[1].pid;
+  a = await x.api('PATCH', `/publicaciones/${p.id}/productos/${ref}`, { uid: 'cli_ana', body: { agotado: true } });
+  assert.equal(a.publicacion.propios[1].estado, 'sin_stock');
+  assert.equal((await x.api('DELETE', `/publicaciones/${p.id}/productos/${ref}`, { uid: 'cli_ana' })).publicacion.propios.length, 1);
+  assert.equal((await x.api('DELETE', `/publicaciones/${p.id}/productos/p:${r.pid}`, { uid: 'cli_ana' })).s, 400);
+  // Se ve sin cuenta, en el inicio y en el buscador
+  assert.equal((await x.api('GET', '/publicacion/' + p.id, { uid: null })).publicacion.propios.length, 1);
+  assert.ok((await x.api('GET', '/inicio', { uid: null })).publicaciones.some(z => z.id === p.id));
+  assert.ok((await x.api('GET', '/buscar?q=remera')).publicaciones.some(z => z.id === p.id));
+  // Catálogo a nombre de quien vende
+  const cat = await x.api('GET', `/perfil/${p.autor.id}/catalogo`, { uid: null });
+  assert.equal(cat.productos.length, 1); assert.equal(cat.productos[0].ref, 'p:' + r.pid);
+});
+test('comprar un producto propio: mensaje profesional al WhatsApp de quien publicó', async () => {
+  const x = armar(); await conCliente(x); await conCliente(x, 'cli_dos');
+  const p = await venta(x), pid = p.propios[0].pid;
+  assert.equal((await x.api('POST', '/consultar', { uid: null, body: {} })).s, 401);
+  assert.equal((await x.api('POST', '/consultar', { uid: 'cli_ana', body: { publicacion: p.id, items: [{ pid, variante: 'M' }] } })).s, 400);
+  assert.match((await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid }] } })).error, /talle/);
+  assert.equal((await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid, variante: 'XXL' }] } })).s, 400);
+  const r = await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid, variante: 'M', cantidad: 2 }] } });
+  assert.equal(r.s, 200, r.error);
+  assert.match(r.whatsapp, /^https:\/\/wa\.me\/5492914991124\?text=/);
+  const msg = decodeURIComponent(r.whatsapp.split('text=')[1]);
+  assert.match(msg, /^¡Hola, Ana! Soy Ana y vengo desde Wayshop\./);
+  assert.ok(msg.includes('• Remera estampada (Talle: M) × 2: $30.000') && msg.includes('/p/' + p.id) && !msg.includes('Gómez'));
+  // Sin stock no se compra
+  await x.api('PATCH', `/publicaciones/${p.id}/productos/p:${pid}`, { uid: 'cli_ana', body: { agotado: true } });
+  assert.equal((await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid, variante: 'M' }] } })).s, 409);
+});
+test('Revende Ways: título, agregar productos de la tienda y comprar seleccionados', async () => {
+  const x = armar();
+  const r = await x.api('POST', '/publicaciones', { uid: 'ven_lucia', body: { como: 'vendedor', tipo: 'productos', tienda: 'calzados', titulo: 'Zapatillas de temporada', productos: [{ cat: 'calzados', id: 1 }], texto: 'Llegaron' } });
+  assert.equal(r.s, 200, r.error); assert.equal(r.publicacion.titulo, 'Zapatillas de temporada');
+  const id = r.publicacion.id;
+  const a = await x.api('POST', `/publicaciones/${id}/productos`, { uid: 'ven_lucia', body: { productos: [{ cat: 'calzados', id: 2 }, { cat: 'calzados', id: 1 }] } });
+  assert.equal(a.s, 200, a.error); assert.equal(a.publicacion.productos.length, 2);
+  assert.equal((await x.api('POST', `/publicaciones/${id}/productos`, { uid: 'ven_lucia', body: { productos: [{ cat: 'perfumes', id: 2 }] } })).s, 400);
+  // Comprar seleccionados: un solo pedido con los dos productos, como el carrito de tienda.html
+  await conCliente(x);
+  const b = compra({ publicacion: id, items: [{ cat: 'calzados', id: 1, seleccion: { talle: '40' } }, { cat: 'calzados', id: 2, seleccion: { talle: '41' } }] });
+  delete b.cat; delete b.id; delete b.seleccion;
+  const c = await x.api('POST', '/comprar', { uid: 'cli_ana', body: b });
+  assert.equal(c.s, 200, c.error);
+  const ped = await x.bd.leer('pedidosRed/' + c.pedido);
+  assert.ok(ped); assert.equal(ped.items.length, 2); assert.ok(ped.items.some(i => /Celeste/.test(i.nombre)));
+  assert.match(c.whatsapp, /^https:\/\/wa\.me\//);
+  // Un producto que no es de la publicación no entra
+  const d = compra({ publicacion: id, items: [{ cat: 'calzados', id: 3, seleccion: { talle: '40' } }] }); delete d.cat; delete d.id;
+  assert.equal((await x.api('POST', '/comprar', { uid: 'cli_ana', body: d })).s, 400);
+});
+test('me gusta, comentarios de hasta 200 caracteres, guardados y denuncias', async () => {
+  const x = armar(); await conCliente(x); await conCliente(x, 'cli_dos');
+  const p = await venta(x);
+  // Me gusta: una vez por persona
+  assert.equal((await x.api('POST', `/publicaciones/${p.id}/megusta`, { uid: null })).s, 401);
+  let m = await x.api('POST', `/publicaciones/${p.id}/megusta`, { uid: 'cli_dos' }); assert.deepEqual([m.meGusta, m.total], [true, 1]);
+  assert.deepEqual((await x.api('GET', `/megusta?pubs=${p.id},${PUB_COMBO}`, { uid: 'cli_dos' })).mios, [p.id]);
+  m = await x.api('POST', `/publicaciones/${p.id}/megusta`, { uid: 'cli_dos' }); assert.deepEqual([m.meGusta, m.total], [false, 0]);
+  await x.api('POST', `/publicaciones/${p.id}/megusta`, { uid: 'cli_dos' });
+  assert.equal((await x.api('GET', '/publicacion/' + p.id, { uid: null })).publicacion.meGusta, 1);
+  // Comentarios
+  assert.equal((await x.api('POST', `/publicaciones/${p.id}/comentarios`, { uid: 'cli_dos', body: { texto: 'a'.repeat(201) } })).s, 400);
+  assert.equal((await x.api('POST', `/publicaciones/${p.id}/comentarios`, { uid: 'cli_dos', body: { texto: '   ' } })).s, 400);
+  const c1 = await x.api('POST', `/publicaciones/${p.id}/comentarios`, { uid: 'cli_dos', body: { texto: '¿Hacen envíos a Punta Alta? <b>hola</b>' } });
+  assert.equal(c1.s, 200, c1.error); assert.equal(c1.total, 1);
+  const pausa = () => new Promise(r => setTimeout(r, 3));
+  await pausa(); await x.api('POST', `/publicaciones/${p.id}/comentarios`, { uid: 'cli_ana', body: { texto: 'Sí, coordinamos por WhatsApp' } });
+  await pausa(); await x.api('POST', `/publicaciones/${p.id}/comentarios`, { uid: 'cli_dos', body: { texto: 'é'.repeat(200) } });
+  let l = await x.api('GET', `/publicaciones/${p.id}/comentarios`, { uid: null });
+  assert.equal(l.total, 3); assert.equal(l.comentarios.length, 2); assert.ok(l.comentarios.every(z => !z.puedeBorrar));
+  l = await x.api('GET', `/publicaciones/${p.id}/comentarios?todos=1`, { uid: 'cli_ana' });
+  assert.equal(l.comentarios.length, 3); assert.ok(l.comentarios.every(z => z.puedeBorrar)); assert.equal(l.comentarios[0].texto, '¿Hacen envíos a Punta Alta? <b>hola</b>');
+  // Borrar: el autor del comentario o quien publicó; nadie más
+  await conCliente(x, 'cli_tres');
+  assert.equal((await x.api('DELETE', '/comentarios/' + c1.comentario.id, { uid: 'cli_tres' })).s, 403);
+  assert.equal((await x.api('DELETE', '/comentarios/' + c1.comentario.id, { uid: 'cli_ana' })).s, 200);
+  assert.equal((await x.api('GET', '/publicacion/' + p.id, { uid: null })).publicacion.comentarios, 2);
+  // Denuncias de comentarios: se ocultan solos
+  const c2 = (await x.api('GET', `/publicaciones/${p.id}/comentarios?todos=1`)).comentarios.find(z => z.texto.startsWith('é'));
+  for (let i = 0; i < 5; i++) { const u = 'den_' + i; await conCliente(x, u); assert.equal((await x.api('POST', `/comentarios/${c2.id}/denunciar`, { uid: u, body: {} })).s, 200); }
+  assert.equal((await x.api('GET', `/publicaciones/${p.id}/comentarios?todos=1`)).total, 1);
+  // Guardados
+  const ref = 'p:' + p.propios[0].pid;
+  assert.equal((await x.api('POST', '/guardados', { uid: 'cli_dos', body: { publicacion: p.id, ref } })).guardado, true);
+  assert.equal((await x.api('GET', '/guardados', { uid: 'cli_dos' })).productos[0].nombre, 'Remera estampada');
+  assert.equal((await x.api('POST', '/guardados', { uid: 'cli_dos', body: { publicacion: p.id, ref: 'cualquiera' } })).s, 400);
+  assert.equal((await x.api('POST', '/guardados', { uid: 'cli_dos', body: { publicacion: p.id, ref } })).guardado, false);
+  // Denunciar un producto
+  assert.equal((await x.api('POST', '/denuncias', { uid: 'cli_dos', body: { publicacion: p.id, producto: ref, motivo: 'Producto prohibido' } })).s, 200);
+  assert.equal((await x.bd.leer(`denuncias/${p.id}_cli_dos`)).producto, ref);
+  // Borrar la cuenta borra sus comentarios
+  await x.api('DELETE', '/cuenta', { uid: 'cli_dos' });
+  assert.equal((await x.api('GET', `/publicaciones/${p.id}/comentarios?todos=1`)).total, 1);
+});
+test('fotos: un vendedor sube desde perfil.html sin cuenta de cliente', async () => {
+  const fotos = new Map(), x = armar({}, { fotos: { async guardar(n) { fotos.set(n, 1); return '/fotos/' + n; } } });
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+  const r = await x.app.atender(new Request('https://red.prueba/api/fotos?perfil=vendedor', { method: 'POST', headers: { Authorization: 'Bearer demo:ven_lucia' }, body: png }));
+  const j = await r.json(); assert.equal(r.status, 200, j.error); assert.match(j.url, /^\/fotos\/vdemolucia01\//);
 });
