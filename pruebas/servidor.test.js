@@ -497,7 +497,7 @@ test('vender sin ser de Revende Ways: publicar, validar, agregar productos y sto
   const p = await venta(x);
   assert.equal(p.tipo, 'venta'); assert.equal(p.titulo, 'Remeras'); assert.equal(p.propios.length, 1);
   const r = p.propios[0];
-  assert.deepEqual(r.caracteristicas, ['100% algodón']); assert.deepEqual(r.variantes, { tipo: 'talles', opciones: ['S', 'M', 'L'] });
+  assert.deepEqual(r.caracteristicas, ['100% algodón']); assert.deepEqual(r.variantes, { tipo: 'talles', opciones: ['S', 'M', 'L'], sinStock: [] });
   assert.equal(r.pct, 17); assert.equal(r.estado, 'ok'); assert.ok(r.descripcion.includes('\n'));
   // Validaciones del servidor
   for (const [mas, campo] of [[{ nombre: 'x' }, 'nombre'], [{ precio: 0 }, 'precio'], [{ fotos: [] }, 'fotos'], [{ fotos: ['https://otro.sitio/a.jpg'] }, 'fotos']])
@@ -606,4 +606,61 @@ test('fotos: un vendedor sube desde perfil.html sin cuenta de cliente', async ()
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
   const r = await x.app.atender(new Request('https://red.prueba/api/fotos?perfil=vendedor', { method: 'POST', headers: { Authorization: 'Bearer demo:ven_lucia' }, body: png }));
   const j = await r.json(); assert.equal(r.status, 200, j.error); assert.match(j.url, /^\/fotos\/vdemolucia01\//);
+});
+
+// ── Etapa 4: producto propio compacto, tienda con colores y me gusta, buscador ──
+test('stock por variante: se ve tachada, no se compra y sin ninguna queda sin stock', async () => {
+  const x = armar(); await conCliente(x); await conCliente(x, 'cli_dos');
+  const p = await venta(x), ref = 'p:' + p.propios[0].pid, pid = p.propios[0].pid;
+  let r = await x.api('PATCH', `/publicaciones/${p.id}/productos/${ref}`, { uid: 'cli_ana', body: { sinStock: ['M', 'XXL', 'M'] } });
+  assert.deepEqual(r.publicacion.propios[0].variantes.sinStock, ['M']); assert.equal(r.publicacion.propios[0].estado, 'ok');
+  assert.equal((await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid, variante: 'M' }] } })).s, 409);
+  assert.equal((await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid, variante: 'S' }] } })).s, 200);
+  r = await x.api('PATCH', `/publicaciones/${p.id}/productos/${ref}`, { uid: 'cli_ana', body: { sinStock: ['S', 'M', 'L'] } });
+  assert.equal(r.publicacion.propios[0].estado, 'sin_stock');
+  assert.equal((await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid, variante: 'S' }] } })).s, 409);
+  r = await x.api('PATCH', `/publicaciones/${p.id}/productos/${ref}`, { uid: 'cli_ana', body: { sinStock: [] } });
+  assert.equal(r.publicacion.propios[0].estado, 'ok');
+  assert.equal((await x.api('PATCH', `/publicaciones/${p.id}/productos/${ref}`, { uid: 'cli_dos', body: { sinStock: [] } })).s, 403);
+});
+test('vista previa de un producto propio: su título, su precio y su foto', async () => {
+  const x = armar(), yo = await conCliente(x), foto = `/fotos/${yo.cuenta.perfilId}/remera.jpg`;
+  const p = await venta(x, 'cli_ana', { fotos: [foto] });
+  const v = await x.app.vistaPrevia('/p/' + p.id, 'https://wayshop.prueba');
+  assert.match(v.titulo, /^Remera estampada · \$15\.000$/); assert.equal(v.imagen, 'https://wayshop.prueba' + foto); assert.match(v.descripcion, /Hago envíos/);
+});
+test('tienda compartida: colores de Configurar mi tienda, me gusta a la tienda y a la foto', async () => {
+  const FOTO = 'https://pub.r2.dev/perfiles/ven_lucia/foto-1.jpg';
+  const u = { ...base['usuarios/ven_lucia'], fotoPerfil: FOTO,
+    configTiendaAll: { ...base['usuarios/ven_lucia'].configTiendaAll, calzados: { ...base['usuarios/ven_lucia'].configTiendaAll.calzados, colorTienda: '#dd5fbb' } },
+    coloresExtraTienda: { calzados: { colorFondo: '#D3E5EE', colorContorno: '#DD5FBB', colorNombre: 'red;background:url(x)', colorPrecio: '#0066FF' } } };
+  const x = armar({ 'usuarios/ven_lucia': u }); await conCliente(x); await conCliente(x, 'cli_dos');
+  await x.api('GET', '/perfil/vdemolucia01', { uid: 'ven_lucia' });
+  let r = await x.api('GET', '/perfil/vdemolucia01/tienda/calzados', { uid: null });
+  assert.deepEqual(r.colores, { principal: '#DD5FBB', fondo: '#D3E5EE', contorno: '#DD5FBB', nombre: '', precio: '#0066FF' });
+  assert.deepEqual(r.meGusta, { tienda: { total: 0, mio: false }, foto: { total: 0, mio: false } });
+  assert.equal((await x.api('POST', '/perfil/vdemolucia01/megusta', { uid: null, body: { que: 'tienda', tienda: 'calzados' } })).s, 401);
+  let m = await x.api('POST', '/perfil/vdemolucia01/megusta', { uid: 'cli_ana', body: { que: 'tienda', tienda: 'calzados' } });
+  assert.deepEqual([m.meGusta, m.total], [true, 1]);
+  await x.api('POST', '/perfil/vdemolucia01/megusta', { uid: 'cli_dos', body: { que: 'tienda', tienda: 'calzados' } });
+  m = await x.api('POST', '/perfil/vdemolucia01/megusta', { uid: 'cli_ana', body: { que: 'foto' } }); assert.deepEqual([m.meGusta, m.total], [true, 1]);
+  r = await x.api('GET', '/perfil/vdemolucia01/tienda/calzados', { uid: 'cli_ana' });
+  assert.deepEqual(r.meGusta, { tienda: { total: 2, mio: true }, foto: { total: 1, mio: true } });
+  m = await x.api('POST', '/perfil/vdemolucia01/megusta', { uid: 'cli_ana', body: { que: 'tienda', tienda: 'calzados' } }); assert.deepEqual([m.meGusta, m.total], [false, 1]);
+  assert.equal((await x.api('POST', '/perfil/vdemolucia01/megusta', { uid: 'cli_ana', body: { que: 'tienda', tienda: 'inventada' } })).s, 409);
+  // Si cambia la foto en Revende Ways, sus me gusta empiezan de cero (otra instancia, misma base).
+  const y = armar({ 'usuarios/ven_lucia': { ...u, fotoPerfil: FOTO.replace('foto-1', 'foto-2') } });
+  await y.api('GET', '/perfil/vdemolucia01', { uid: 'ven_lucia' });
+  assert.equal((await y.api('GET', '/perfil/vdemolucia01/tienda/calzados', { uid: null })).meGusta.foto.total, 0);
+});
+test('buscador de la tienda: predice desde las primeras letras, por talle y con errores', async () => {
+  const x = armar();
+  const t = async q => (await x.api('GET', '/perfil/vdemolucia01/tienda/calzados?q=' + encodeURIComponent(q), { uid: null }));
+  assert.equal((await t('za')).total, 2); assert.equal((await t('zap')).total, 2);
+  assert.ok((await t('zap')).sugerencias.length >= 1);
+  assert.equal((await t('zapatila')).total, 2);
+  const c = await t('cele'); assert.equal(c.total, 1); assert.match(c.productos[0].nombre, /Celeste/);
+  assert.equal((await t('41')).total, 2);
+  assert.equal((await t('xyzq')).total, 0);
+  assert.equal((await t('')).sugerencias, undefined);
 });
