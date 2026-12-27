@@ -48,6 +48,7 @@
     }
     const genero = est.op.perfil.genero || '';
     $('.c').innerHTML = `<div class="e" role="alert" hidden></div>
+      <div class="seg" role="group" aria-label="Qué querés publicar">${[['combo', 'Combo'], ['promocion', 'Promoción'], ['productos', 'Productos']].map(([k, n]) => `<button type="button" data-tipo="${k}">${n}</button>`).join('')}</div>
       <label class="zt"><b>Tienda</b><select></select></label><div class="zona"></div>
       <label><b>Texto de la publicación</b><textarea maxlength="800" placeholder="Contá qué ofrecés y cómo coordinás la entrega"></textarea></label>
       <p class="n">Aparece en el inicio de la red y en tu perfil, con los precios de tu tienda. Si cambiás un margen o se termina el stock, se actualiza sola.</p>
@@ -121,7 +122,7 @@
         d.close(); alPublicar(r.publicacion);
       } catch (x) { mal(x.message); b.disabled = false; b.textContent = 'Publicar'; }
     };
-    est.tienda = activas[0].id; dibujar();
+    est.tipo = est.op.combos.length ? 'combo' : 'productos'; est.tienda = activas[0].id; dibujar();
   }
   // ── Mis publicaciones: editar el texto, pausar o eliminar ──
   async function misPublicaciones({ pedir }) {
