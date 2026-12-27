@@ -7,7 +7,7 @@ compatibility_flags = ["global_fetch_strictly_public"]
 [assets]
 directory = "./publico"
 binding = "ASSETS"
-run_worker_first = ["/api/*", "/fotos/*", "/p/*", "/t/*"]
+run_worker_first = ["/api/*", "/fotos/*", "/p/*", "/t/*", "/c/*"]
 
 # Fotos de publicaciones y perfiles. Crear antes:  npx wrangler r2 bucket create red-social-fotos
 [[r2_buckets]]
