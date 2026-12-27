@@ -727,3 +727,55 @@ test('inicio para vos, más recientes por distancia y vendedores sugeridos', asy
   assert.ok(s.vendedores.every(v => v.fotos.length >= 1 && v.fotos.length <= 4 && v.vendedor.nombre));
   assert.ok(!s.texto.includes('precioCosto'));
 });
+test('tiendas ocultas, guardar publicación y estética del catálogo', async () => {
+  const x = armar(); await conCliente(x);
+  // La vendedora oculta una tienda: deja de verse para visitantes, ella la sigue viendo
+  let r = await x.api('POST', '/vendedor/tiendas/visibilidad', { uid: 'ven_lucia', body: { tienda: 'perfumes', visible: false } }); assert.equal(r.s, 200, r.error); assert.equal(r.visible, false);
+  assert.ok(!(await x.api('GET', '/perfil/vdemolucia01', { uid: 'cli_ana' })).tiendas.some(t => t.id === 'perfumes'));
+  assert.ok((await x.api('GET', '/perfil/vdemolucia01', { uid: 'ven_lucia' })).tiendas.find(t => t.id === 'perfumes').oculta);
+  assert.equal((await x.api('GET', '/perfil/vdemolucia01/tienda/perfumes', { uid: 'cli_ana' })).s, 404);
+  assert.equal(await x.app.vistaPrevia('/t/vdemolucia01/perfumes', 'https://w'), null);
+  assert.equal((await x.api('POST', '/vendedor/tiendas/visibilidad', { uid: 'cli_ana', body: { tienda: 'perfumes', visible: true } })).s, 403);
+  await x.api('POST', '/vendedor/tiendas/visibilidad', { uid: 'ven_lucia', body: { tienda: 'perfumes', visible: true } });
+  assert.equal((await x.api('GET', '/perfil/vdemolucia01/tienda/perfumes', { uid: 'cli_ana' })).s, 200);
+  // Guardar la publicación entera
+  assert.equal((await x.api('POST', '/guardados', { uid: 'cli_ana', body: { publicacion: PUB_COMBO, ref: 'pub' } })).guardado, true);
+  const g = await x.api('GET', '/guardados', { uid: 'cli_ana' }); assert.deepEqual(g.publicaciones.map(p => p.id), [PUB_COMBO]); assert.deepEqual(g.productos, []);
+  // Estética del catálogo: solo la dueña, solo códigos válidos
+  const a = await x.api('GET', '/cuenta', { uid: 'cli_ana' }), mio = a.cuenta.perfilId;
+  assert.equal((await x.api('PATCH', `/perfil/${mio}/estetica`, { uid: 'cli_dos', body: { nombre: 'X' } })).s, 403);
+  r = await x.api('PATCH', `/perfil/${mio}/estetica`, { uid: 'cli_ana', body: { nombre: 'Ana Deco', colores: { principal: '#a8d8c8', fondo: 'rojo', precio: '#335577' } } }); assert.equal(r.s, 200, r.error);
+  assert.deepEqual(r.estetica, { nombre: 'Ana Deco', colores: { principal: '#A8D8C8', precio: '#335577' } });
+  await venta(x);
+  const c = await x.api('GET', `/perfil/${mio}/catalogo`, { uid: null }); assert.equal(c.s, 200, c.error);
+  assert.equal(c.estetica.nombre, 'Ana Deco'); assert.equal(c.productos.length, 1); assert.equal(c.mio, false); assert.equal(c.perfil.apellido, 'Gómez');
+  const cv = await x.api('GET', '/perfil/vdemolucia01/catalogo', { uid: null }); assert.ok(cv.tiendas.length > 0 && cv.productos.length > 0);
+  const vp = await x.app.vistaPrevia('/c/' + mio, 'https://w'); assert.equal(vp.titulo, 'Ana Deco'); assert.equal(vp.url, 'https://w/c/' + mio);
+});
+test('comentarios: me gusta, respuestas con etiqueta y avisos', async () => {
+  const x = armar(); await conCliente(x); await conCliente(x, 'cli_dos'); await conCliente(x, 'cli_tres');
+  const p = await venta(x);
+  const c1 = (await x.api('POST', `/publicaciones/${p.id}/comentarios`, { uid: 'cli_dos', body: { texto: '¿Hay talle L?' } })).comentario;
+  const r = await x.api('POST', `/publicaciones/${p.id}/comentarios`, { uid: 'cli_tres', body: { texto: 'Yo también quiero saber', responde: c1.id } }); assert.equal(r.s, 200, r.error);
+  assert.equal(r.comentario.menciona.id, c1.autor.id); assert.equal(r.comentario.responde, c1.id);
+  let m = await x.api('POST', `/comentarios/${c1.id}/megusta`, { uid: 'cli_ana' }); assert.deepEqual([m.meGusta, m.total], [true, 1]);
+  await x.api('POST', `/comentarios/${c1.id}/megusta`, { uid: 'cli_ana' }); await x.api('POST', `/comentarios/${c1.id}/megusta`, { uid: 'cli_ana' });
+  const l = await x.api('GET', `/publicaciones/${p.id}/comentarios?todos=1`, { uid: 'cli_ana' });
+  assert.equal(l.comentarios[0].meGusta, 1); assert.equal(l.comentarios[0].meGustaMio, true); assert.equal(l.comentarios[1].menciona.nombre, 'Ana');
+  const n2 = (await x.api('GET', '/notificaciones', { uid: 'cli_dos' })).notificaciones.map(z => z.accion).sort();
+  assert.deepEqual(n2, ['megusta_com', 'respuesta']);
+  assert.deepEqual((await x.api('GET', '/notificaciones', { uid: 'cli_ana' })).notificaciones.map(z => z.accion).sort(), ['comentario', 'comentario']);
+});
+test('una consulta avisa a vendedores que tienen lo que se busca, y el panel de gestión', async () => {
+  const x = armar(); await conCliente(x);
+  const r = await x.api('POST', '/publicaciones', { uid: 'cli_ana', body: { texto: 'Busco zapatillas urbanas talle 40' } }); assert.equal(r.s, 200, r.error);
+  const n = await x.api('GET', '/notificaciones', { uid: 'ven_lucia' }); assert.equal(n.s, 200, n.error);
+  const a = n.notificaciones.find(z => z.accion === 'consulta_match'); assert.ok(a); assert.equal(a.pub, r.publicacion.id); assert.match(a.titulo, /zapatillas/);
+  // Una consulta sin coincidencias no avisa a nadie
+  await x.api('POST', '/publicaciones', { uid: 'cli_ana', body: { texto: 'Alguien que arregle heladeras' } });
+  assert.equal((await x.api('GET', '/notificaciones', { uid: 'ven_lucia' })).notificaciones.filter(z => z.accion === 'consulta_match').length, 1);
+  await venta(x);
+  const pn = await x.api('GET', '/panel', { uid: 'cli_ana' }); assert.equal(pn.s, 200, pn.error);
+  assert.equal(pn.numeros.publicaciones, 3); assert.equal(pn.numeros.productos, 1); assert.equal(pn.esVendedorRW, false);
+  assert.equal((await x.api('GET', '/panel', { uid: null })).s, 401);
+});
