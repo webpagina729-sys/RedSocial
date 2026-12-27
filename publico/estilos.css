@@ -80,12 +80,14 @@ dialog.hoja[open] { display: flex; flex-direction: column; animation: subir .32s
 .marco { max-width: none; margin: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 16px 0 calc(40px + env(safe-area-inset-bottom)); flex: 1; }
 .lateral { display: block; }
 main { min-width: 0; } main:focus { outline: 0; }
-.banner-vender { background: none; color: #fff; padding: 0; text-align: center; container-type: inline-size; }
-.bv-verde { background: var(--degrade); padding: clamp(22px, 6cqw, 36px) 16px; }
-.bv-marca { font-size: min(11cqw, 42px); font-weight: 800; letter-spacing: -.03em; line-height: 1.05; margin: 0; }
-.bv-lema { font-size: min(3.95cqw, 19px); font-weight: 600; margin: 6px 0 0; line-height: 1.3; white-space: nowrap; opacity: .97; }
-.bv-legal { background: #111; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); font-size: 12px; font-weight: 300; letter-spacing: .02em; display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 16px; margin: 0; }
-.bv-legal a { color: #fff; text-decoration: none; opacity: .9; } .bv-legal a:hover { opacity: 1; text-decoration: underline; }
+.banner-vender { background: none; color: #fff; padding: 0; text-align: center; }
+.bv-verde { background: var(--degrade); padding: 18px 16px 15px; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.bv-logo { position: relative; width: 44px; height: 44px; border-radius: 50%; overflow: hidden; background: #fff; display: grid; place-items: center; color: var(--azul); font-weight: 800; font-size: 18px; box-shadow: 0 0 0 2px rgb(255 255 255 / .55); margin-bottom: 5px; }
+.bv-logo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.bv-marca { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; margin: 0; }
+.bv-lema { font-size: 13px; font-weight: 500; margin: 0; line-height: 1.35; white-space: normal; opacity: .95; text-wrap: balance; }
+.bv-legal { background: #111; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); font-size: 11px; font-weight: 300; letter-spacing: .02em; display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 16px; margin: 0; }
+.bv-legal a { color: #fff; text-decoration: none; opacity: .88; } .bv-legal a:hover { opacity: 1; text-decoration: underline; }
 @media (min-width: 1000px) {
   .marco { max-width: none; grid-template-columns: minmax(0, 600px) minmax(0, 1fr); padding: 22px 16px 40px; }
   .lateral > div { position: sticky; top: calc(var(--barra) + 22px); }
