@@ -117,7 +117,7 @@ const falla = (status, mensaje, extra) => { throw new ErrorApi(status, mensaje, 
 const sinAcentos = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '');
 const clave = s => sinAcentos(s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const limpio = (s, max = 200) => String(s == null ? '' : s)
-  .replace(/[\u0000-\u0009\u000b-\u001f\u007f​-‏‪-‮⁦-⁩]/g, '').trim().slice(0, max);
+  .replace(/[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, max);
 const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const vacio = v => v === undefined || v === null || v === '';
 
