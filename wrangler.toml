@@ -7,7 +7,7 @@ compatibility_flags = ["global_fetch_strictly_public"]
 [assets]
 directory = "./publico"
 binding = "ASSETS"
-run_worker_first = ["/api/*", "/fotos/*"]
+run_worker_first = ["/api/*", "/fotos/*", "/p/*", "/t/*"]
 
 # Fotos de publicaciones y perfiles. Crear antes:  npx wrangler r2 bucket create red-social-fotos
 [[r2_buckets]]
@@ -15,7 +15,7 @@ binding = "FOTOS"
 bucket_name = "red-social-fotos"
 
 [vars]
-FIREBASE_PROJECT_ID = "COPIAR_DE_PERFIL_HTML"
+FIREBASE_PROJECT_ID = "revende-weys"  # el mismo projectId de perfil.html y de config.js
 COSTO_RETIRO = "1000"
 COSTO_DOMICILIO = "12000"
 DENUNCIAS_PARA_OCULTAR = "5"
