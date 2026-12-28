@@ -1,28 +1,3 @@
-// ═══════════════════════════════════════════════════════════════
-// WORKER: red social de Revende Ways
-// ---------------------------------------------------------------
-// Sirve la API (/api/*) y las fotos (/fotos/*). Las páginas de la carpeta
-// "publico" las sirve Cloudflare directamente (ver wrangler.toml).
-//
-// Usa el MISMO proyecto de Firebase que Revende Ways. Solo LEE los datos
-// existentes (usuarios, combos, sociedades, stock). Todo lo que ESCRIBE va a
-// colecciones nuevas, propias de la red:
-//   usuarioswayshop    datos privados de cada cliente (antes "clientesRed";
-//                      las cuentas viejas en "clientesRed" se siguen
-//                      leyendo igual, ver datosClienteRed())
-//   vinculosRed        relaciona la cuenta con su perfil público
-//   perfilesPublicos   lo único que se muestra de una persona
-//   publicaciones      inicio y muros
-//   pedidosRed         compras hechas desde la red
-//   clavesRed          evita pedidos duplicados
-//   calificaciones     una por pedido entregado
-//   interesesCliente   detector de lo que busca cada cliente
-//   denuncias, limitesRed, interaccionesRed
-//   indicesRed         qué tiendas tiene configuradas cada emprendedor (para buscar)
-//
-// VARIABLES Y SECRETOS: ver README.md
-// ═══════════════════════════════════════════════════════════════
-
 import { importarCatalogo } from './catalogo_tienda.js';
 
 const MIN = 60 * 1000;
@@ -38,7 +13,6 @@ const ORIGENES_REVENDEWAYS = [
   'https://wayshop.revendeways.shop',
 ];
 
-// ── Categorías (mismas claves que usa tienda.html) ───────────────
 const CATEGORIAS = {
   perfumes: 'Perfumería',
   calzados: 'Calzados',
@@ -68,12 +42,9 @@ const CATS_DE_TIENDA = {
 const TALLES_INDUMENTARIA = { hombre: ['S', 'M', 'L', 'XL'], mujer: ['XS', 'S', 'M', 'L'] };
 
 const catsDeTienda = t => CATS_DE_TIENDA[t] || [t];
-// Los perfumes de "belleza" salen de la misma lista que Perfumería.
 const listaDeCat = c => (c === 'belleza_perfume' ? 'perfumes' : c);
-// Nombres cambiados o categorías creadas desde pedidos.html; se actualizan con el catálogo en vivo.
 let nombresVivos = {};
 const nombreCat = c => nombresVivos[c] || CATEGORIAS[c] || String(c || '').replace(/[_-]+/g, ' ');
-// Categoría que entiende el resto de la plataforma (mismo criterio que tienda.html)
 function catalogoReal(k) {
   if (k.startsWith('belleza')) return 'belleza';
   if (k.startsWith('bazar')) return 'bazar';
@@ -82,7 +53,6 @@ function catalogoReal(k) {
   return k;
 }
 
-// ── Vocabulario del detector de intereses ────────────────────────
 const SINONIMOS = {
   perfumes: 'perfume perfumes fragancia fragancias colonia aroma arabe body splash locion eau',
   calzados: 'zapatilla zapatillas zapas zapa calzado calzados tenis botines sneakers dunk samba championes',
@@ -106,9 +76,6 @@ const VACIAS = new Set(('de la el los las un una unos unas y o a en con sin para
   + 'alguien tiene tienen vende venden vendo hola gracias me mi se es del al lo le como mas muy ese esa este esta '
   + 'x c cm ml gr precio barato barata nuevo nueva talle color').split(' '));
 
-// ═══════════════════════════════════════════════════════════════
-// UTILIDADES
-// ═══════════════════════════════════════════════════════════════
 class ErrorApi extends Error {
   constructor(status, mensaje, extra) { super(mensaje); this.status = status; this.extra = extra || {}; }
 }
@@ -125,8 +92,6 @@ function azar(n = 10) {
   const abc = 'abcdefghijkmnpqrstuvwxyz23456789';
   return Array.from(crypto.getRandomValues(new Uint8Array(n)), b => abc[b % abc.length]).join('');
 }
-// Identificador que ordena solo: lo más nuevo queda primero. Evita tener que
-// crear índices compuestos en Firestore.
 const idReciente = (ms = Date.now()) => String(9999999999999 - ms).padStart(13, '0') + azar(6);
 
 function tokens(texto) {
@@ -144,7 +109,6 @@ function distanciaTexto(a, b, tope) {
   }
   return prev[b.length];
 }
-// ¿Dos palabras son la misma, aceptando plurales y errores de tipeo?
 function parecidas(a, b) {
   if (a === b) return 1;
   if (a.length > 3 && b.length > 3 && (a.startsWith(b) || b.startsWith(a))) return 0.8;
@@ -170,26 +134,21 @@ function km(a, b) {
 }
 const claveCiudad = (ciudad, provincia) => (ciudad ? clave(ciudad) + '|' + clave(provincia) : '');
 
-// Teléfono argentino listo para wa.me: 549 + área + número
 function whatsappAR(crudo) {
   let n = String(crudo || '').replace(/\D/g, '');
   if (n.startsWith('549')) n = n.slice(3);
   else if (n.startsWith('54')) n = n.slice(2);
   n = n.replace(/^0+/, '');
-  // "15" intercalado entre el código de área y el número (11 15 2345 6789)
   if (n.length === 12) for (const l of [2, 3, 4]) if (n.slice(l, l + 2) === '15') { n = n.slice(0, l) + n.slice(l + 2); break; }
   return n.length === 10 ? '549' + n : '';
 }
 
-// Memoria breve dentro del mismo Worker: evita releer lo mismo en cada pedido.
 function crearMemo() {
   const m = new Map();
   return {
     async usar(k, ttl, fn) {
       const v = m.get(k);
       if (v && v.vence > Date.now()) return v.valor;
-      // Se guarda el VALOR, nunca la promesa: Cloudflare no permite que un pedido
-      // espere una operación iniciada por otro.
       const valor = await fn();
       this.poner(k, ttl, valor);
       return valor;
@@ -203,9 +162,6 @@ function crearMemo() {
   };
 }
 
-// ═══════════════════════════════════════════════════════════════
-// PRECIOS, STOCK Y VARIANTES (mismas reglas que tienda.html)
-// ═══════════════════════════════════════════════════════════════
 const rangosDe = cfg => (Array.isArray(cfg && cfg.rangos) ? cfg.rangos : [])
   .map(r => ({ de: num(r.de), hasta: num(r.hasta) || Infinity, porcentaje: num(r.porcentaje) }))
   .sort((a, b) => a.hasta - b.hasta);
@@ -234,7 +190,6 @@ function mayorista(ctx, cat, prod, sel) {
   const precios = claves.map(k => num(mapa[k])).filter(n => n > 0);
   return precios.length ? Math.max(...precios) : num(prod.precio);
 }
-// Devuelve null si el vendedor todavía no tiene un margen válido para ese producto.
 function precioVenta(ctx, usuario, tienda, cat, prod, sel) {
   const costo = mayorista(ctx, cat, prod, sel);
   const manual = precioManual(usuario, cat, prod.id);
@@ -307,11 +262,6 @@ function validarSeleccion(op, cruda) {
   return r;
 }
 
-// ═══════════════════════════════════════════════════════════════
-// APLICACIÓN
-// deps = { bd, verificarToken, catalogoBase, catalogoVivo, registrarPedido,
-//          registrarLegales, buscarLocalidades, fotos, env }
-// ═══════════════════════════════════════════════════════════════
 function crearApp(deps) {
   const { bd, env = {} } = deps;
   const memo = crearMemo();
@@ -319,7 +269,6 @@ function crearApp(deps) {
   const COSTO_DOMICILIO = vacio(env.COSTO_DOMICILIO) ? 12000 : num(env.COSTO_DOMICILIO);
   const DENUNCIAS_PARA_OCULTAR = num(env.DENUNCIAS_PARA_OCULTAR) || 5;
 
-  // ── Catálogo: base (catalogo.json) + altas, bajas y precios en vivo ──
   const contexto = () => memo.usar('ctx', MIN, async () => {
     const [base, vivo, stock, variantes, preciosVariantes] = await Promise.all([
       memo.usar('catBase', 30 * MIN, () => deps.catalogoBase()),
@@ -361,16 +310,8 @@ function crearApp(deps) {
     return posible;
   }
 
-  // ── Personas ─────────────────────────────────────────────────
   const usuarioRW = uid => memo.usar('u:' + uid, 20 * 1000, () => bd.leer('usuarios/' + uid));
   const esVendedor = u => !!(u && u.codigoVendedor);
-  // 🔧 NUEVO: las cuentas de clientes de Wayshop se guardan ahora en
-  // 'usuarioswayshop' (antes 'clientesRed'). Se sigue leyendo también
-  // 'clientesRed' como respaldo, por si ya existe alguna cuenta registrada
-  // con el nombre anterior, para que ninguna cuenta deje de funcionar.
-  // Devuelve también la ruta real donde está (o la nueva, si no existe
-  // todavía), para que quien actualice esos datos los guarde en el mismo
-  // lugar donde ya estaban.
   async function datosClienteRed(uid) {
     let ruta = 'usuarioswayshop/' + uid, c = await bd.leer(ruta);
     if (!c) { const rutaVieja = 'clientesRed/' + uid, cViejo = await bd.leer(rutaVieja); if (cViejo) { c = cViejo; ruta = rutaVieja; } }
@@ -381,7 +322,6 @@ function crearApp(deps) {
     for (const x of await bd.consultar('tiendasInhabilitadas', { limite: 1000 })) (g[x.datos.uid] = g[x.datos.uid] || new Set()).add(x.datos.categoria);
     return g;
   }))[uid] || new Set();
-  // Trae muchas fichas en una sola consulta (Cloudflare limita las consultas por pedido).
   async function precargar(uids, perfiles = []) {
     const faltan = [...new Set(uids)].filter(u => u && !memo.tiene('u:' + u)).map(u => ['usuarios/' + u, 'u:' + u, d => d])
       .concat([...new Set(perfiles)].filter(p => p && !memo.tiene('p:' + p)).map(p => ['perfilesPublicos/' + p, 'p:' + p, d => d && { id: p, ...d }]));
@@ -398,15 +338,13 @@ function crearApp(deps) {
       .map(t => ({ id: t, nombre: usuario.configTiendaAll[t].nombreTienda || nombreCat(t), categoria: nombreCat(t),
         activa: tieneMargen(usuario.configTiendaAll[t]) || catsDeTienda(t).some(c => tieneMargen(usuario.configTiendaAll[c])) }));
   }
-  // Dos decimales (cerca de 1 km): alcanza para ordenar y no marca la casa de nadie.
   const aprox = n => Math.round(Number(n) * 100) / 100;
   const marca = t => { let h = 5381; for (const c of t) h = (h * 33 ^ c.charCodeAt(0)) >>> 0; return h.toString(36); };
   const barajar = t => { let h = parseInt(marca(t), 36); h = Math.imul(h ^ (h >>> 16), 0x45d9f3b); h = Math.imul(h ^ (h >>> 13), 0x45d9f3b); return (h ^ (h >>> 16)) >>> 0; };
-  // Ubica por el domicilio guardado. Si la calle no se encuentra, usa el centro de la ciudad.
   async function ubicarDomicilio(direccion, ciudad, provincia) {
     const u = await ubicar(ciudad, provincia), d = limpio(direccion, 120);
     if (!d || !u.ciudad || !deps.buscarDireccion || !/\d/.test(d)) return u;
-    try { const x = await deps.buscarDireccion(d, u.ciudad, u.provincia); if (x && km(u, x) !== null && km(u, x) <= 40) return { ...u, lat: aprox(x.lat), lon: aprox(x.lon) }; } catch (_) { /* queda el centro de la ciudad */ }
+    try { const x = await deps.buscarDireccion(d, u.ciudad, u.provincia); if (x && km(u, x) !== null && km(u, x) <= 40) return { ...u, lat: aprox(x.lat), lon: aprox(x.lon) }; } catch (_) {  }
     return u;
   }
   async function ubicar(ciudad, provincia) {
@@ -416,12 +354,11 @@ function crearApp(deps) {
       const l = await memo.usar('geo:' + k, DIA, () => deps.buscarLocalidades(provincia, ciudad));
       const x = (l || []).find(z => clave(z.nombre) === clave(ciudad)) || null;
       if (x) return { ciudad: x.nombre, provincia: x.provincia, lat: x.lat, lon: x.lon, ciudadClave: claveCiudad(x.nombre, x.provincia) };
-    } catch (_) { /* sin servicio de mapas: se usa el texto tal cual */ }
+    } catch (_) {  }
     return { ciudad: limpio(ciudad, 60), provincia: limpio(provincia, 60), ciudadClave: k };
   }
   async function vinculo(uid) { return (await bd.leer('vinculosRed/' + uid)) || {}; }
 
-  // Crea o actualiza la ficha pública del vendedor con datos que ya tiene en Revende Ways.
   async function perfilVendedor(uid, usuario, extra) {
     const u = usuario || await usuarioRW(uid);
     if (!esVendedor(u)) return null;
@@ -429,7 +366,6 @@ function crearApp(deps) {
     let id = v.vendedor;
     if (!id) {
       id = 'v' + azar(12);
-      // Si dos pedidos llegan a la vez, gana el primero.
       const primero = await bd.crear('vinculosRed/v_' + uid, { perfilId: id });
       if (!primero) id = (await bd.leer('vinculosRed/v_' + uid)).perfilId;
       await bd.guardar('vinculosRed/' + uid, { vendedor: id });
@@ -445,7 +381,6 @@ function crearApp(deps) {
     if (cambia) { await bd.guardar('perfilesPublicos/' + id, nuevo); memo.borrar('p:' + id); }
     return { id, ...(actual || {}), ...nuevo };
   }
-  // Perfil del vendedor con los datos que tiene HOY en perfil.html. Si cambió algo, actualiza su ficha pública.
   async function perfilAlDia(pf, u) {
     if (!pf || pf.tipo !== 'vendedor' || !esVendedor(u)) return pf;
     const foto = /^https:\/\//.test(u.fotoPerfil || '') ? u.fotoPerfil : '', dir = limpio(u.direccion, 120);
@@ -458,7 +393,6 @@ function crearApp(deps) {
     const p = await bd.leer('perfilesPublicos/' + id);
     return p ? { id, ...p } : null;
   });
-  // ÚNICA función que arma lo que se muestra de una persona. Nada más sale del servidor.
   function tarjeta(p, desde) {
     if (!p) return null;
     const cliente = p.tipo === 'cliente';
@@ -474,7 +408,6 @@ function crearApp(deps) {
     };
   }
 
-  // ── Publicaciones ────────────────────────────────────────────
   const pubPorId = async id => {
     if (!/^\d{13}[a-z0-9]{6}$/.test(id || '')) return null;
     const d = await bd.leer('publicaciones/' + id);
@@ -490,14 +423,12 @@ function crearApp(deps) {
     return { cat, id: Number(prod.id), nombre: limpio(prod.nombre, 140), imagen: imgs[0] || '', imagenes: imgs,
       caracteristicas: (prod.caracteristicas || []).slice(0, 5).map(x => limpio(x, 300)), precio: pv ? pv.precio : 0, antes: pv ? pv.antes : 0 };
   }
-  // Estado actual de un producto publicado. La copia guardada se sigue viendo siempre.
   function estadoProducto(ctx, u, tienda, bajas, copia) {
     const prod = productoDe(ctx, copia.cat, copia.id);
     if (!prod || prod.eliminado || !hayStock(ctx, u, copia.cat, copia.id)) return { estado: 'sin_stock' };
     const pv = bajas.has(tienda) ? null : precioVenta(ctx, u, tienda, copia.cat, prod);
     return pv ? { estado: 'ok', ...pv } : { estado: 'en_actualizacion' };
   }
-  // ── Productos propios (cualquier usuario de Wayshop puede vender) ──
   const VARIANTES = { talles: 'Talle', colores: 'Color', tamanos: 'Tamaño' };
   const largo = s => [...String(s == null ? '' : s)].length;
   const texto1500 = s => String(s == null ? '' : s).replace(/\r/g, '').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 1500);
@@ -518,14 +449,12 @@ function crearApp(deps) {
     }
     return { pid: pid || azar(8), nombre, descripcion: texto1500(x.descripcion), caracteristicas, variantes, precio, antes, fotos, agotado: false };
   }
-  // Variantes sin stock: se ven tachadas y no se pueden comprar. Si no queda ninguna, el producto queda sin stock.
   const sinStockDe = x => (x.variantes ? (x.sinStock || []).filter(o => x.variantes.opciones.includes(o)) : []);
   const propioPublico = x => {
     const sin = sinStockDe(x), todasAgotadas = !!x.variantes && sin.length >= x.variantes.opciones.length;
     return { pid: x.pid, nombre: x.nombre, descripcion: x.descripcion || '', caracteristicas: x.caracteristicas || [], variantes: x.variantes ? { ...x.variantes, sinStock: sin } : null,
       precio: x.precio, antes: x.antes || 0, pct: x.antes > x.precio ? Math.round((1 - x.precio / x.antes) * 100) : 0, imagen: (x.fotos || [])[0] || '', fotos: x.fotos || [], estado: x.agotado || todasAgotadas ? 'sin_stock' : 'ok' };
   };
-  // Quién vende: su perfil de vendedor (desde perfil.html) o su cuenta de Wayshop.
   async function autorDeVenta(req, comoVendedor) {
     if (comoVendedor) {
       const { s, u } = await vendedor(req);
@@ -553,9 +482,6 @@ function crearApp(deps) {
     const bajas = await inhabilitadas(pub.uid);
     salida.tienda = pub.tienda;
     salida.categoria = nombreCat(pub.tienda);
-    // Como tienda.html: precio, stock, nombre, fotos y características se leen
-    // de Revende Ways en el momento. La copia guardada al publicar queda solo de
-    // respaldo, por si un producto desaparece del catálogo.
     const vivoDe = c => {
       const e = estadoProducto(ctx, u, pub.tienda, bajas, c), prod = productoDe(ctx, c.cat, c.id);
       const imgs = prod && !prod.eliminado ? fotoDeProducto(prod) : [];
@@ -565,7 +491,6 @@ function crearApp(deps) {
     };
     let copias = pub.productos || [];
     const vivo = pub.tipo === 'combo' ? await memo.usar('combo:' + pub.uid + ':' + pub.combo.id, 20 * 1000, () => bd.leer(`usuarios/${pub.uid}/combos/${pub.combo.id}`)) : null;
-    // Si el vendedor cambió los productos del combo, se muestran los de ahora.
     if (vivo && Array.isArray(vivo.productos) && vivo.productos.length) {
       const ahora = vivo.productos.map(x => {
         const guardada = copias.find(c => Number(c.id) === Number(x.id));
@@ -598,50 +523,34 @@ function crearApp(deps) {
     return { publicaciones: items, siguiente: fin < visibles.length ? fin : null };
   }
 
-  // ── Sesión ───────────────────────────────────────────────────
   async function sesion(req, obligatoria = true) {
     const t = ((req.headers.get('Authorization') || '').match(/^Bearer\s+(.+)$/i) || [])[1];
     const s = t ? await deps.verificarToken(t) : null;
     if (!s && obligatoria) falla(401, 'Iniciá sesión para continuar', { ingresar: true });
     return s;
   }
-  // La red es para clientes. Los vendedores entran, publican y venden desde perfil.html.
   const SOLO_CLIENTES = 'Esta cuenta es de vendedor. Publicá y administrá tus ventas desde tu perfil en Revende Ways.';
   async function cuentaDeVendedor(s) {
     if (esVendedor(await usuarioRW(s.uid))) return true;
-    // Vendedores que entran solo con su código: se reconocen por el correo.
     const correos = [...new Set([s.email, String(s.email || '').toLowerCase()])].filter(Boolean);
     for (const email of correos) if ((await bd.consultar('usuarios', { donde: { email }, limite: 3 })).some(d => esVendedor(d.datos))) return true;
     return false;
   }
-  // 🔧 CAMBIO: antes, una cuenta de revendedor nunca podía usar la red como
-  // cliente (comprar, publicar como cliente, tener datos de envío acá) —
-  // ahora sí puede, además de seguir vendiendo desde perfil.html con la
-  // misma cuenta. Lo que publica/compra como cliente queda en su propio
-  // perfil público de cliente (c.perfilId), separado del perfil público de
-  // vendedor — no se mezclan.
   async function cliente(req) {
     const s = await sesion(req);
     const { c, ruta } = await datosClienteRed(s.uid);
     if (!c) falla(403, 'Registrate para continuar', { registrarse: true });
     return { s, c, ruta };
   }
-  // Sin sesión solo se ve el inicio. Lo demás pide ser cliente registrado, o vendedor desde perfil.html.
   async function miembro(req) {
     const s = await sesion(req);
     const { c } = await datosClienteRed(s.uid);
     const u = await usuarioRW(s.uid);
     if (!c && !esVendedor(u)) falla(403, 'Creá tu cuenta para continuar', { registrarse: true });
-    // 🔧 CAMBIO: si ya se registró como cliente (tiene "c"), se usan sus
-    // datos de cliente aunque la cuenta también sea de vendedor — antes
-    // esto se ignoraba para un vendedor y se perdían su ubicación y sus
-    // bloqueos de cliente.
     if (c) return { s, c, lugar: lugarDe(c), bloqueados: c.bloqueados || [] };
     const p = (await vinculo(s.uid)).vendedor, pf = p && await perfilPorId(p);
     return { s, lugar: pf ? lugarDe(pf) : null, bloqueados: [] };
   }
-  // Para lo que se puede ver desde un enlace compartido (una publicación, una
-  // tienda, el detalle de un producto): sin cuenta se ve, pero no se hace nada.
   async function visitante(req) {
     const s = await sesion(req, false);
     if (!s) return { s: null, lugar: null, bloqueados: [] };
@@ -670,10 +579,6 @@ function crearApp(deps) {
     ['provincia', 'Provincia'], ['ciudad', 'Ciudad'], ['codigoPostal', 'Código postal'],
   ].filter(([k]) => vacio(c[k])).map(([campo, nombre]) => ({ campo, nombre }));
 
-  // ── Interacciones ────────────────────────────────────────────
-  // Suman una vez por persona: abrir un producto o combo (1) y comprar (5). Las propias no cuentan.
-  // Afinidad: a qué autores le da me gusta, guarda, comparte o consulta cada persona.
-  // Ordena su inicio. Se enfría con el tiempo como los intereses.
   async function sumarAfinidad(uid, autorId, puntos) {
     if (!uid || !autorId) return;
     const r = 'afinidadRed/' + uid, d = (await bd.leer(r)) || {}, m = d.autores && typeof d.autores === 'object' ? d.autores : {};
@@ -682,7 +587,6 @@ function crearApp(deps) {
     await bd.guardar(r, { autores: Object.fromEntries(Object.entries(m).sort((a, b) => enfriar(b[1].p, b[1].t) - enfriar(a[1].p, a[1].t)).slice(0, 60)) });
   }
   const afinidadDe = async uid => (uid ? ((await bd.leer('afinidadRed/' + uid)) || {}).autores || {} : {});
-  // Notificación para quien publicó. "unaVez" evita avisar de nuevo si alguien saca y vuelve a dar me gusta.
   async function avisar(paraUid, dePerfil, accion, extra = {}, unaVez) {
     if (!paraUid || !dePerfil) return;
     const de = await perfilPorId(dePerfil);
@@ -696,7 +600,6 @@ function crearApp(deps) {
     if (await bd.crear(`interaccionesRed/${pub.id}_${tipo}_${uid}`, { publicacion: pub.id, tipo, creadoEn: Date.now() })) await bd.sumar('publicaciones/' + pub.id, { interacciones: puntos });
   }
 
-  // ── Intereses ────────────────────────────────────────────────
   const VIDA_MEDIA = 14 * DIA;
   const enfriar = (puntos, ts) => puntos * Math.pow(0.5, (Date.now() - ts) / VIDA_MEDIA);
   async function anotarInteres(uid, { texto = '', cat = null, precio = 0, peso = 1 }) {
@@ -736,9 +639,6 @@ function crearApp(deps) {
   }
   const lugarDe = c => (c ? { lat: punto(c).lat, lon: punto(c).lon, ciudadClave: c.ciudadClave, provincia: c.provincia } : null);
 
-  // ═════════════════════════════════════════════════════════════
-  // RUTAS
-  // ═════════════════════════════════════════════════════════════
   const rutas = [];
   const ruta = (metodo, patron, fn) => rutas.push({ metodo, re: new RegExp('^/api' + patron.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
 
@@ -753,17 +653,13 @@ function crearApp(deps) {
       .slice(0, 12).map(x => ({ nombre: x.nombre, provincia: x.provincia })) };
   });
 
-  // ── Inicio, búsqueda y perfiles (públicos) ───────────────────
   async function visitante(req) {
     const s = await sesion(req, false);
     const c = s ? (await datosClienteRed(s.uid)).c : null;
-    // 🔧 CAMBIO: igual que en miembro() — si tiene datos de cliente, se usan
-    // aunque la cuenta también sea de vendedor.
     if (c) return { s, c, lugar: lugarDe(c), bloqueados: c.bloqueados || [] };
     if (s) { const v = await vinculo(s.uid); const p = v.vendedor && await perfilPorId(v.vendedor); if (p) return { s, lugar: lugarDe(p), bloqueados: [] }; }
     return { s, lugar: null, bloqueados: [] };
   }
-  // Ubicación del teléfono si la persona la permitió (no se guarda); si no, la del domicilio.
   function conUbicacion(v, req) {
     const m = /^(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)$/.exec(req.headers.get('X-Ubicacion') || '');
     if (m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180) v.lugar = { ...(v.lugar || {}), lat: aprox(m[1]), lon: aprox(m[2]) };
@@ -774,13 +670,12 @@ function crearApp(deps) {
     const zona = q.get('zona');
     if (zona && !['parati', 'recientes'].includes(zona) && !v.c) falla(401, 'Iniciá sesión para continuar', { ingresar: true });
     if (zona === 'parati') {
-      // Primero los autores con los que la persona interactúa (me gusta, guardados, compartidos), sin olvidar lo nuevo.
       const af = await afinidadDe(v.s && v.s.uid), ahora = Date.now();
-      const pts = p => { const a = af[p.autorId]; return (a ? Math.min(12, enfriar(a.p, a.t)) : 0) * 2 + 6 * Math.pow(0.5, (ahora - num(p.creadoEn)) / (3 * DIA)) + Math.min(4, num(p.interacciones) / 5); };
+      const sigo = new Set(v.s ? (await bd.consultar('seguidoresRed', { donde: { uid: v.s.uid }, limite: 500 })).map(d => d.datos.seguido) : []);
+      const pts = p => { const a = af[p.autorId]; return (sigo.has(p.autorId) ? 20 : 0) + (a ? Math.min(12, enfriar(a.p, a.t)) : 0) * 2 + 6 * Math.pow(0.5, (ahora - num(p.creadoEn)) / (3 * DIA)) + Math.min(4, num(p.interacciones) / 5); };
       l = l.map(p => [pts(p), p]).sort((a, b) => b[0] - a[0] || (a[1].id < b[1].id ? -1 : 1)).map(x => x[1]);
     }
     if (zona === 'recientes') {
-      // Lo último que publicaron quienes venden, dentro del rango que eligió la persona.
       l = l.filter(p => p.tipo !== 'cliente');
       const rango = String(q.get('km') || 'pais');
       if (rango !== 'pais') {
@@ -799,18 +694,15 @@ function crearApp(deps) {
     }
     if (zona === 'ciudad') {
       if (!v.lugar || !v.lugar.ciudadClave) falla(400, 'Completá tu ciudad en tu perfil para ver las publicaciones de tu ciudad', { completarCiudad: true });
-      // Cuenta la ciudad que la persona tiene hoy, no la del día en que publicó.
       await precargar([], l.map(p => p.autorId));
       const enCiudad = {};
       for (const id of new Set(l.map(p => p.autorId))) { const pf = await perfilPorId(id); enCiudad[id] = !!pf && pf.ciudadClave === v.lugar.ciudadClave; }
       l = l.filter(p => enCiudad[p.autorId]);
-      // Una vez por interacción y la siguiente al azar. La semilla mantiene el orden al cargar más.
       const semilla = q.get('orden') === 'azar' && limpio(q.get('semilla'), 20);
       l = semilla ? l.map(p => [barajar(semilla + p.id), p]).sort((a, b) => a[0] - b[0]).map(x => x[1])
         : l.slice().sort((a, b) => num(b.interacciones) - num(a.interacciones) || (a.id < b.id ? -1 : 1));
     }
     if (zona === 'cercanos') {
-      // Desde el teléfono si la persona lo permitió (no se guarda), o desde su domicilio.
       conUbicacion(v, req);
       if (!v.lugar || vacio(v.lugar.lat)) falla(400, 'Permití la ubicación en tu teléfono, o completá tu domicilio en tu perfil', { completarCiudad: true });
       l = l.filter(p => p.autorTipo === 'vendedor');
@@ -821,9 +713,6 @@ function crearApp(deps) {
     }
     return pagina(l, q.get('desde'), v.lugar, v.bloqueados);
   });
-  // ── Productos publicados ──
-  // Índice de tiendas configuradas: qué emprendedor tiene qué tienda. Se rehace cada 30 minutos
-  // y sirve solo para encontrar; el margen, el stock y el precio se vuelven a leer al mostrar.
   async function rehacerIndice() {
     await Promise.all([contexto(), inhabilitadas('')]);
     const l = [];
@@ -842,17 +731,14 @@ function crearApp(deps) {
     if (Date.now() - num(d.hechoEn) > 30 * MIN) fondo(rehacerIndice());
     return JSON.parse(d.tiendas);
   });
-  // Solo devuelve productos que algún emprendedor tiene en una tienda con márgenes, o ya publicó.
   async function productosPublicados(texto, desde, v, fondo) {
     const ts = tokens(texto), POR_TANDA = 20;
     if (!ts.length) return { productos: [], siguiente: null };
     const [ctx, indice, pubs] = await Promise.all([contexto(), indiceTiendas(fondo), recientes()]);
-    // Quién ofrece cada lista de productos. Primero los que publicaron en la red.
     const oferta = {}, publicado = {}, miCiudad = v.lugar && v.lugar.ciudadClave;
     const sumar = (uid, ciudad, t) => { for (const cat of catsDeTienda(t)) { const l = listaDeCat(cat), m = oferta[l] = oferta[l] || new Map(); if (!m.has(uid)) m.set(uid, { uid, t, cat, cerca: !!miCiudad && ciudad === miCiudad }); } };
     for (const p of pubs) if (p.autorTipo === 'vendedor') { sumar(p.uid, p.ciudadClave, p.tienda); for (const x of p.productos || []) (publicado[listaDeCat(x.cat) + ':' + x.id] = publicado[listaDeCat(x.cat) + ':' + x.id] || new Set()).add(p.uid); }
     for (const [uid, ciudad, tiendas] of indice) for (const t of tiendas) sumar(uid, ciudad, t);
-    // Coincidencias por palabra, con sinónimos y errores de tipeo.
     const pals = new Map(), parecido = (t, w) => { const k = t + ' ' + w; if (!pals.has(k)) pals.set(k, w.length > 2 && t.length > 2 && (w.startsWith(t) || (t.length > 3 && w.includes(t))) ? 0.9 : parecidas(t, w)); return pals.get(k); };
     const cats = ts.map(categoriaDePalabra), todos = [];
     for (const l of Object.keys(oferta)) for (const prod of (ctx.cats[l] || new Map()).values()) {
@@ -864,7 +750,6 @@ function crearApp(deps) {
     }
     const hayCompletos = todos.some(x => x.completo);
     const prods = todos.filter(x => !hayCompletos || x.completo).sort((a, b) => b.pts - a.pts || a.prod.id - b.prod.id);
-    // Hasta 3 emprendedores por producto, alternando para que no aparezca siempre el mismo.
     const opciones = prods.map(({ l, prod }) => { const pu = publicado[l + ':' + prod.id] || new Set(), o = [...oferta[l].values()], n = o.length;
       return o.map((x, i) => [(pu.has(x.uid) ? 4 : 0) + (x.cerca ? 2 : 0), (i + Number(prod.id)) % n, x]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, 3).map(z => ({ ...z[2], prod })); });
     const fila = []; for (let k = 0; k < 3; k++) for (const o of opciones) if (o[k]) fila.push(o[k]);
@@ -900,7 +785,6 @@ function crearApp(deps) {
       if ((p.productos || []).some(x => cats.has(x.cat) || (x.cat === 'belleza_perfume' && cats.has('perfumes')))) pts += 2;
       return { p, pts };
     }).filter(x => x.pts > 0).sort((a, b) => b.pts - a.pts || (a.p.id < b.p.id ? -1 : 1)).map(x => x.p);
-    // "vivo" = todavía está escribiendo: no se guarda como interés.
     if (v.s && q.get('vivo') !== '1') fondo(anotarInteres(v.s.uid, { texto, peso: 2 }));
     const r = await pagina(l, q.get('desde'), v.lugar, v.bloqueados);
     if (!primera) return r;
@@ -917,7 +801,6 @@ function crearApp(deps) {
     return { publicacion: await hidratar(pub, v.lugar) };
   });
 
-  // Vendedores de Revende Ways y clientes que eligieron "Vendedor" en su perfil.
   const vendedoresActivos = () => memo.usar('vendedores', MIN, async () => {
     const [a, b] = await Promise.all([bd.consultar('perfilesPublicos', { donde: { tipo: 'vendedor', activo: true }, limite: 500 }),
       bd.consultar('perfilesPublicos', { donde: { tipo: 'cliente', rol: 'vendedor', activo: true }, limite: 500 })]);
@@ -945,7 +828,8 @@ function crearApp(deps) {
     let pf = await perfilPorId(p.id);
     if (!pf || pf.activo === false && pf.tipo === 'cliente') falla(404, 'No encontramos este perfil');
     if (pf.tipo === 'vendedor') pf = await perfilAlDia(pf, await usuarioRW(pf.uid));
-    const r = { perfil: tarjeta(pf, v.lugar), bloqueado: v.bloqueados.includes(pf.id) };
+    const [mg, sg] = await Promise.all([meGustaDePerfil(v, pf), datosDeSeguir(v, pf)]);
+    const r = { perfil: tarjeta(pf, v.lugar), bloqueado: v.bloqueados.includes(pf.id), meGusta: mg, seguir: sg };
     if (pf.tipo === 'vendedor') { const u = await usuarioRW(pf.uid), duena = !!(v.s && v.s.uid === pf.uid), oc = pf.tiendasOcultas || []; r.tiendas = (await tiendasDe(pf.uid, u)).filter(x => duena || !oc.includes(x.id)).map(x => { const pr = promoDe(u, x.id, x.id); return { ...x, oculta: oc.includes(x.id), promocion: pr ? (limpio(pr.nombre, 60) || 'Promoción') : null }; }); }
     return r;
   });
@@ -964,7 +848,6 @@ function crearApp(deps) {
     return { opiniones: l.map(d => ({ estrellas: d.datos.estrellas, comentario: d.datos.comentario || '', cliente: d.datos.clienteNombre, creadoEn: d.datos.creadoEn })) };
   });
 
-  // ── Tienda de un vendedor, con sus propios márgenes ──────────
   function avisoTienda(pf, enSociedad) {
     const quien = pf.genero === 'vendedora' ? 'de la vendedora' : pf.genero === 'vendedor' ? 'del vendedor' : 'de ' + (pf.nombre || 'este miembro');
     return `La tienda ${quien} está en actualización. Volvé más tarde${enSociedad ? ' o podés visitar la tienda de otro miembro de la sociedad' : ''}.`;
@@ -1000,11 +883,9 @@ function crearApp(deps) {
     const ini = num(q.get('desde'));
     const salida = { tienda, productos: l.slice(ini, ini + 24).map(({ puntos, ...x }) => x), total: l.length, siguiente: ini + 24 < l.length ? ini + 24 : null };
     if (busca) salida.sugerencias = [...new Set(l.slice(0, 12).map(x => x.nombre))].slice(0, 5);
-    if (!ini) { salida.colores = coloresDeTienda(u, p.t); salida.meGusta = await meGustaDeTienda(v, pf, p.t); }
+    if (!ini) { salida.colores = coloresDeTienda(u, p.t); salida.meGusta = await meGustaDeTienda(v, pf, p.t); salida.seguir = await datosDeSeguir(v, pf); }
     return salida;
   });
-  // Buscador que predice: cada palabra puede ser el comienzo de una palabra del producto
-  // (desde 2 letras), una palabra parecida (errores de tipeo) o un talle/número.
   function puntajeBusqueda(prod, op, texto) {
     const qs = clave(texto).split(' ').filter(Boolean).slice(0, 8);
     if (!qs.length) return 1;
@@ -1026,7 +907,6 @@ function crearApp(deps) {
     }
     return total + (nombre.startsWith(qs[0]) ? 2 : 0);
   }
-  // Colores de "Configurar mi tienda" (index.html y paneles): solo colores válidos, nada más.
   function coloresDeTienda(u, t) {
     const hex = c => (/^#[0-9a-f]{6}$/i.test(String(c || '').trim()) ? String(c).trim().toUpperCase() : '');
     const cfg = (u.configTiendaAll && u.configTiendaAll[t]) || {}, extra = (u.coloresExtraTienda && u.coloresExtraTienda[t]) || {};
@@ -1034,10 +914,22 @@ function crearApp(deps) {
     return Object.values(c).some(Boolean) ? c : null;
   }
 
-  // ── Me gusta a la tienda y a la foto de perfil del vendedor ──
   const huella = s => { let x = 2166136261; for (const ch of String(s)) { x ^= ch.codePointAt(0); x = Math.imul(x, 16777619); } return (x >>> 0).toString(36); };
   const objetoTienda = (pf, t) => `t_${pf.id}_${t}`;
   const objetoFoto = pf => (pf.foto ? `f_${pf.id}_${huella(pf.foto)}` : '');
+  const objetoPerfil = pf => `perfil_${pf.id}`;
+  async function meGustaDePerfil(v, pf) {
+    const objs = [objetoPerfil(pf), objetoFoto(pf)].filter(Boolean), quien = await perfilDeVisitante(v);
+    const [cuentas, mios] = await Promise.all([bd.leerVarios(objs.map(o => 'contadoresRed/' + o)), quien ? bd.leerVarios(objs.map(o => `meGustaObjRed/${o}_${quien}`)) : objs.map(() => null)]);
+    const r = { perfil: { total: Math.max(0, num(cuentas[0] && cuentas[0].total)), mio: !!mios[0] } };
+    if (objs[1]) r.foto = { total: Math.max(0, num(cuentas[1] && cuentas[1].total)), mio: !!mios[1] };
+    return r;
+  }
+  async function datosDeSeguir(v, pf) {
+    const mios = v.s ? [v.c && v.c.perfilId, (await vinculo(v.s.uid)).vendedor].filter(Boolean) : [];
+    const sigo = mios.length && !mios.includes(pf.id) ? (await bd.leerVarios(mios.map(m => `seguidoresRed/${m}_${pf.id}`))).some(Boolean) : false;
+    return { seguidores: Math.max(0, num(pf.seguidores)), siguiendo: Math.max(0, num(pf.siguiendo)), sigo, mio: mios.includes(pf.id) };
+  }
   async function perfilDeVisitante(v) { if (!v.s) return ''; if (v.c) return v.c.perfilId; return (await vinculo(v.s.uid)).vendedor || ''; }
   async function meGustaDeTienda(v, pf, t) {
     const objs = [objetoTienda(pf, t), objetoFoto(pf)].filter(Boolean), quien = await perfilDeVisitante(v);
@@ -1048,9 +940,10 @@ function crearApp(deps) {
   }
   ruta('POST', '/perfil/:id/megusta', async ({ req, p }) => {
     const v = await miembro(req), b = await cuerpo(req), pf = await perfilPorId(p.id);
-    if (!pf || pf.tipo !== 'vendedor') falla(404, 'No encontramos este perfil');
+    if (!pf || (pf.tipo !== 'vendedor' && b.que === 'tienda')) falla(404, 'No encontramos este perfil');
     let objeto;
     if (b.que === 'foto') { objeto = objetoFoto(pf); if (!objeto) falla(400, 'Este perfil no tiene foto'); }
+    else if (b.que === 'perfil' || b.que === 'catalogo') objeto = objetoPerfil(pf);
     else if (b.que === 'tienda') { const { tienda } = await tiendaAbierta(pf, limpio(b.tienda, 60)); objeto = objetoTienda(pf, tienda.id); }
     else falla(400, 'Elegí qué te gusta');
     const quien = await perfilQueActua(v, null);
@@ -1062,12 +955,12 @@ function crearApp(deps) {
     else { await bd.borrar(r); await bd.sumar('contadoresRed/' + objeto, { total: -1 }); me = false; }
     if (me) {
       const t = b.que === 'tienda' ? (await tiendasDe(pf.uid, await usuarioRW(pf.uid))).find(x => x.id === limpio(b.tienda, 60)) : null;
-      await Promise.all([sumarAfinidad(v.s.uid, pf.id, 2), avisar(pf.uid, quien, b.que === 'foto' ? 'megusta_foto' : 'megusta_tienda', t ? { tienda: t.id, tiendaNombre: t.nombre, vendedor: pf.id } : { vendedor: pf.id }, objeto)]);
+      const accion = b.que === 'foto' ? 'megusta_foto' : b.que === 'tienda' ? 'megusta_tienda' : b.que === 'catalogo' ? 'megusta_catalogo' : 'megusta_perfil';
+      await Promise.all([sumarAfinidad(v.s.uid, pf.id, 2), avisar(pf.uid, quien, accion, t ? { tienda: t.id, tiendaNombre: t.nombre, vendedor: pf.id } : { vendedor: pf.id }, objeto)]);
     }
     const c = await bd.leer('contadoresRed/' + objeto);
     return { meGusta: me, total: Math.max(0, num(c && c.total)) };
   });
-  // Detalle para el panel de compra
   ruta('GET', '/producto', async ({ req, q, fondo }) => {
     const { s } = await visitante(req);
     const pf = await perfilPorId(q.get('vendedor'));
@@ -1085,7 +978,6 @@ function crearApp(deps) {
   });
   function detalle(ctx, u, tienda, cat, prod, pv) {
     const op = opcionesDe(ctx, cat, prod);
-    // Precio de cada opción que cambia el precio (por ejemplo, un talle más caro)
     const preciosOpcion = {};
     const probar = (k, sel) => { const x = precioVenta(ctx, u, tienda, cat, prod, sel); if (x && x.precio !== pv.precio) preciosOpcion[k] = x; };
     op.talles.forEach(t => probar(t, { talle: t }));
@@ -1109,7 +1001,6 @@ function crearApp(deps) {
     return { combo: h.combo, productos: pub.productos.map(c => detalle(ctx, u, pub.tienda, c.cat, productoDe(ctx, c.cat, c.id), precioVenta(ctx, u, pub.tienda, c.cat, productoDe(ctx, c.cat, c.id)))) };
   });
 
-  // ── Sociedades ───────────────────────────────────────────────
   async function todasLasSociedades(maxAltas = 6) {
     let pendientes = false;
     const armar = async () => {
@@ -1124,7 +1015,6 @@ function crearApp(deps) {
         const uid = uids[i], u = await usuarioRW(uid);
         if (!esVendedor(u)) continue;
         let pf = perfiles[i] && { id: vinculos[i].vendedor, ...perfiles[i] };
-        // Los integrantes que todavía no tienen ficha se dan de alta de a pocos por pedido.
         if (!pf) { if (altas++ >= maxAltas) continue; pf = await perfilVendedor(uid, u); }
         fichas[uid] = { ...tarjeta(pf), tiendas: await tiendasDe(uid, u), tels: [u.whatsappRevendedor, u.telefono].map(soloNumero).filter(Boolean) };
       }
@@ -1139,7 +1029,6 @@ function crearApp(deps) {
         });
         return { nombre: s.nombreSociedad || `${nombreCat(s.categoria)} · ${s.ciudadLabel || s.ciudad}`, ciudad: s.ciudadLabel || s.ciudad,
           categoria: s.categoria, categoriaNombre: nombreCat(s.categoria), creadoEn: num(s.creadoEn), integrantes,
-          // Solo para buscar: no sale del servidor.
           tels: (s.miembros || []).filter(m => m.estado === 'aceptado' && fichas[m.uid]).flatMap(m => fichas[m.uid].tels) };
       }).filter(s => s.integrantes.length).sort((a, b) => b.creadoEn - a.creadoEn);
     };
@@ -1147,10 +1036,7 @@ function crearApp(deps) {
     if (pendientes) memo.borrar('sociedades');
     return l;
   }
-  // "0291 15 499-1124", "+54 9 291 4991124" y "2914991124" son el mismo número.
   function soloNumero(v) { const w = whatsappAR(v); return w ? w.slice(-10) : String(v || '').replace(/\D/g, '').replace(/^(549|54|0)/, ''); }
-  // Coincidencias con el nombre de la sociedad, de sus integrantes o de quien la creó, o con un celular.
-  // Un celular se busca desde 8 números: con menos, se podría ir adivinando el de otra persona.
   const MIN_CELULAR = 8;
   function filtrarSociedades(l, texto) {
     const t = limpio(texto, 80); if (!t) return { l };
@@ -1176,7 +1062,6 @@ function crearApp(deps) {
     return { sociedades: l.slice(0, 100).map(sociedadPublica), ...mas };
   });
 
-  // ── Cuenta del cliente ───────────────────────────────────────
   const CAMPOS = { nombre: 40, apellido: 40, direccion: 120, direccionAlternativa: 120, codigoPostal: 10 };
   async function leerDatosCliente(b, antes = {}) {
     const r = {};
@@ -1190,7 +1075,6 @@ function crearApp(deps) {
       Object.assign(r, { ciudad: '', provincia: t('provincia'), ciudadClave: '', lat: null, lon: null }, await ubicarDomicilio(t('direccion'), t('ciudad'), t('provincia')));
     }
     for (const k of ['nombre', 'apellido']) if (r[k] !== undefined && r[k].length < 2) falla(400, `Completá tu ${k}`, { campo: k });
-    // Cliente o Vendedor: solo clasifica para buscar mejor; todos pueden comprar y vender.
     if (b.rol !== undefined) r.rol = b.rol === 'vendedor' ? 'vendedor' : 'cliente';
     return r;
   }
@@ -1202,16 +1086,10 @@ function crearApp(deps) {
   async function verCuenta(s, c) {
     const u = await usuarioRW(s.uid);
     const { bloqueados, ...datos } = c || {};
-    // 🔧 NUEVO: si todavía no completó el registro de clienta pero ya es
-    // revendedora de Revende Ways, se manda lo que ya tiene cargado ahí
-    // (nombre, WhatsApp, domicilio) para que el formulario de alta en
-    // Wayshop venga completado, en vez de empezar de cero.
     const datosVendedor = (!c && esVendedor(u)) ? {
       nombre: u.nombre || '', apellido: u.apellido || '', whatsapp: u.whatsappRevendedor || u.telefono || '',
       direccion: u.direccion || '', provincia: u.provincia || '', ciudad: u.ciudad || '',
     } : null;
-    // Foto: la propia de Wayshop, o si no subió ninguna, la de Revende Ways
-    // (la misma que muestran index.html y tienda.html), leída siempre en el momento.
     const foto = c ? fotoCliente(c, u) : '';
     if (c && c.perfilId) {
       const fp = await perfilPorId(c.perfilId);
@@ -1231,9 +1109,6 @@ function crearApp(deps) {
   ruta('GET', '/cuenta', async ({ req }) => { const s = await sesion(req); return verCuenta(s, (await datosClienteRed(s.uid)).c); });
   ruta('POST', '/cuenta', async ({ req, fondo }) => {
     const s = await sesion(req), b = await cuerpo(req);
-    // 🔧 CAMBIO: antes esto frenaba acá a cualquier cuenta de revendedor
-    // (cuentaDeVendedor) — ahora un revendedor también puede crear su
-    // cuenta de cliente en la red con la misma cuenta.
     const ya = (await datosClienteRed(s.uid)).c;
     if (ya) return verCuenta(s, ya);
     if (b.aceptoTerminos !== true || b.aceptoPrivacidad !== true) falla(400, 'Tenés que aceptar los términos y la política de privacidad');
@@ -1241,8 +1116,6 @@ function crearApp(deps) {
     for (const k of ['nombre', 'apellido', 'whatsapp']) if (vacio(b[k])) falla(400, `Completá tu ${k === 'whatsapp' ? 'WhatsApp' : k}`, { campo: k });
     const id = 'c' + azar(12);
     const c = { ...(await leerDatosCliente(b)), uid: s.uid, perfilId: id, foto: '', terminos: { version: limpio(b.versionLegal, 20) || '1', aceptadoEn: Date.now(), mayorDeEdad: true }, creadoEn: Date.now() };
-    // 🔧 NUEVO: toda cuenta de cliente creada de acá en más va a la colección
-    // nueva 'usuarioswayshop' (antes 'clientesRed').
     if (!(await bd.crear('usuarioswayshop/' + s.uid, c))) return verCuenta(s, (await datosClienteRed(s.uid)).c);
     await bd.guardar('vinculosRed/' + s.uid, { cliente: id });
     await publicarFichaCliente(id, s.uid, c);
@@ -1260,15 +1133,15 @@ function crearApp(deps) {
     return verCuenta(s, nuevo);
   });
   ruta('DELETE', '/cuenta', async ({ req }) => {
-    // Sin el control de vendedor: cualquiera puede borrar sus datos de la red.
     const s = await sesion(req), { c, ruta: rutaCliente } = await datosClienteRed(s.uid);
     if (!c) falla(404, 'No encontramos tu cuenta');
     const pubs = await bd.consultar('publicaciones', { donde: { autorId: c.perfilId }, limite: 300 });
     await Promise.all(pubs.map(p => bd.guardar('publicaciones/' + p.id, { estado: 'eliminada', texto: '', fotos: [] })));
-    // Sus comentarios y sus guardados también se borran.
     const [coms, guard] = await Promise.all([bd.consultar('comentariosRed', { donde: { uid: s.uid }, limite: 1000 }), bd.consultar('guardadosRed', { donde: { uid: s.uid }, limite: 500 })]);
     await Promise.all([...coms.filter(d => d.datos.estado === 'activo').map(d => Promise.all([bd.guardar('comentariosRed/' + d.id, { estado: 'borrado', texto: '' }), bd.sumar('publicaciones/' + d.datos.publicacion, { comentarios: -1 })])),
       ...guard.map(d => bd.borrar('guardadosRed/' + d.id))]);
+    const [sigue, lo] = await Promise.all([bd.consultar('seguidoresRed', { donde: { seguidor: c.perfilId }, limite: 500 }), bd.consultar('seguidoresRed', { donde: { seguido: c.perfilId }, limite: 1000 })]);
+    await Promise.all([...sigue.map(d => Promise.all([bd.borrar('seguidoresRed/' + d.id), bd.sumar('perfilesPublicos/' + d.datos.seguido, { seguidores: -1 })])), ...lo.map(d => Promise.all([bd.borrar('seguidoresRed/' + d.id), bd.sumar('perfilesPublicos/' + d.datos.seguidor, { siguiendo: -1 })]))]);
     const avisos = await bd.consultar('notificacionesRed', { donde: { uid: s.uid }, limite: 500 });
     await Promise.all([...avisos.map(d => bd.borrar('notificacionesRed/' + d.id)), bd.borrar('afinidadRed/' + s.uid)]);
     await Promise.all([bd.borrar(rutaCliente), bd.borrar('interesesCliente/' + s.uid), bd.borrar('perfilesPublicos/' + c.perfilId), bd.guardar('vinculosRed/' + s.uid, { cliente: null })]);
@@ -1276,12 +1149,10 @@ function crearApp(deps) {
     return { eliminada: true, esVendedor: esVendedor(await usuarioRW(s.uid)) };
   });
 
-  // ── Fotos ────────────────────────────────────────────────────
   function fotosPropias(l, perfilId, max = 4) {
     return (Array.isArray(l) ? l : []).filter(f => typeof f === 'string' && (f.startsWith('/fotos/' + perfilId + '/') && !f.includes('..') || (env.DEMO && f.startsWith('data:image/')))).slice(0, max);
   }
   ruta('POST', '/fotos', async ({ req }) => {
-    // ?perfil=vendedor: desde perfil.html, a nombre de su perfil de vendedor (no hace falta cuenta de cliente).
     const comoVendedor = new URL(req.url).searchParams.get('perfil') === 'vendedor';
     let s, id;
     if (comoVendedor) { const x = await vendedor(req); s = x.s; id = (await perfilVendedor(x.s.uid, x.u)).id; }
@@ -1297,7 +1168,6 @@ function crearApp(deps) {
     return { url: await deps.fotos.guardar(nombre, bytes, tipo[1]) };
   });
 
-  // ── Crear y administrar publicaciones ────────────────────────
   ruta('POST', '/publicaciones', async ({ req, fondo }) => {
     const b = await cuerpo(req);
     const texto = limpio(b.texto, 800);
@@ -1389,7 +1259,6 @@ function crearApp(deps) {
     memo.borrar('recientes');
     return { eliminada: true };
   });
-  // ── Catálogo: agregar, marcar sin stock o quitar productos de una publicación ──
   const REF = /^(p:[a-z0-9]{4,16}|r:[\w-]{1,60}:\d{1,12})$/;
   const refDe = x => (x.pid ? 'p:' + x.pid : `r:${x.cat}:${Number(x.id)}`);
   async function guardarPub(id, cambios) { await bd.guardar('publicaciones/' + id, cambios); memo.borrar('recientes'); memo.borrar('pub:' + id); }
@@ -1427,7 +1296,6 @@ function crearApp(deps) {
       if (refDe(x) !== p.ref) return x;
       const y = { ...x };
       if ('agotado' in b) y.agotado = !!b.agotado;
-      // sinStock: las variantes que no hay. Solo se aceptan las que existen en el producto.
       if (Array.isArray(b.sinStock) && x.variantes) y.sinStock = [...new Set(b.sinStock.map(o => limpio(o, 40)))].filter(o => x.variantes.opciones.includes(o));
       return y;
     });
@@ -1443,7 +1311,6 @@ function crearApp(deps) {
     return { publicacion: await hidratar({ ...pub, [campo]: l }) };
   });
 
-  // ── Comprar un producto propio: mensaje directo al WhatsApp de quien publicó ──
   const DOMINIO_RED = env.DOMINIO || 'https://wayshop.revendeways.shop';
   const primerNombre = s => (limpio(s, 40).split(/\s+/)[0] || '');
   ruta('POST', '/consultar', async ({ req, fondo }) => {
@@ -1483,7 +1350,6 @@ function crearApp(deps) {
     return { whatsapp: `https://wa.me/${tel}?text=${encodeURIComponent(msg)}` };
   });
 
-  // ── Catálogo del vendedor: todos los productos de sus publicaciones ──
   ruta('GET', '/perfil/:id/catalogo', async ({ req, p }) => {
     const v = await visitante(req), pf = await perfilPorId(p.id);
     if (!pf) falla(404, 'No encontramos este perfil');
@@ -1498,10 +1364,10 @@ function crearApp(deps) {
     const est = pf.estetica || {}, duena = !!(v.s && v.s.uid === pf.uid);
     let tiendas = [];
     if (pf.tipo === 'vendedor') { const u = await usuarioRW(pf.uid); tiendas = (await tiendasDe(pf.uid, u)).filter(x => x.activa && !(pf.tiendasOcultas || []).includes(x.id)); }
-    return { productos: productos.slice(0, 200), perfil: tarjeta(pf, v.lugar), estetica: { nombre: est.nombre || '', colores: est.colores || null }, tiendas, mio: duena };
+    const [mg, sg] = await Promise.all([meGustaDePerfil(v, pf), datosDeSeguir(v, pf)]);
+    return { productos: productos.slice(0, 200), perfil: tarjeta(pf, v.lugar), estetica: { nombre: est.nombre || '', colores: est.colores || null }, tiendas, mio: duena, meGusta: mg, seguir: sg };
   });
 
-  // ── Guardados ──
   const idGuardado = (uid, pub, ref) => `guardadosRed/${uid}_${pub}_${ref.replace(/:/g, '-')}`;
   ruta('POST', '/guardados', async ({ req }) => {
     const v = await miembro(req), b = await cuerpo(req), ref = String(b.ref || '');
@@ -1530,7 +1396,6 @@ function crearApp(deps) {
     return { productos, publicaciones };
   });
 
-  // ── Me gusta ──
   async function perfilQueActua(v, pub) {
     if (pub && v.s && pub.uid === v.s.uid && pub.autorTipo === 'vendedor') return pub.autorId;
     if (v.c) return v.c.perfilId;
@@ -1558,7 +1423,6 @@ function crearApp(deps) {
     return { mios: [...new Set(docs.filter(Boolean).map(d => d.publicacion))] };
   });
 
-  // ── Comentarios (hasta 200 caracteres) ──
   const COMENTARIO_MAX = 200;
   async function comentarioPublico(id, d, v, pub) {
     const a = await perfilPorId(d.autorId);
@@ -1587,7 +1451,6 @@ function crearApp(deps) {
     const texto = limpio(String(b.texto || '').replace(/\s+/g, ' '), COMENTARIO_MAX);
     if (!texto) falla(400, 'Escribí tu comentario');
     const quien = await perfilQueActua(v, pub);
-    // Responder a un comentario etiqueta a su autor y le avisa.
     const previo = /^[\w-]{6,60}$/.test(b.responde || '') ? await bd.leer('comentariosRed/' + b.responde) : null;
     const resp = previo && previo.publicacion === pub.id && previo.estado === 'activo' ? previo : null;
     await limitar(v.s.uid, 'comentar', 100);
@@ -1630,7 +1493,6 @@ function crearApp(deps) {
     return { ok: true };
   });
 
-  // ── Panel del vendedor (lo usa publicador.js) ────────────────
   ruta('GET', '/vendedor/opciones', async ({ req }) => {
     const { s, u } = await vendedor(req);
     const [tiendas, combos, pf] = await Promise.all([tiendasDe(s.uid, u), bd.consultar(`usuarios/${s.uid}/combos`, { limite: 20 }), perfilVendedor(s.uid, u)]);
@@ -1642,7 +1504,6 @@ function crearApp(deps) {
   ruta('GET', '/vendedor/productos', async ({ req, q }) => {
     const { s, u } = await vendedor(req);
     const ctx = await contexto(), t = q.get('tienda'), texto = limpio(q.get('q') || '', 80), ts = tokens(texto);
-    // Números sueltos (un talle, una medida): se buscan en las opciones del producto.
     const nums = clave(texto).split(' ').filter(x => /^\d{1,4}$/.test(x));
     if (!(await tiendasDe(s.uid, u)).some(x => x.id === t && x.activa)) falla(400, 'Primero configurá los márgenes de esta tienda en Revende Ways');
     const l = [];
@@ -1665,7 +1526,6 @@ function crearApp(deps) {
     const ini = Math.max(0, num(q.get('desde')));
     return { productos: l.slice(ini, ini + 40), total: l.length, siguiente: ini + 40 < l.length ? ini + 40 : null };
   });
-  // Variantes de un producto de Revende Ways, para mostrarlas al publicar (Talles, Colores, Tamaños...).
   function gruposDeOpciones(op) {
     const g = [];
     const talles = [...new Set([...op.talles, ...Object.values(op.molderia || {}).flat()])];
@@ -1675,7 +1535,6 @@ function crearApp(deps) {
     if (op.variantes.length && !op.lineas.length) g.push({ nombre: 'Variantes', opciones: op.variantes });
     return g.map(x => ({ nombre: x.nombre, opciones: x.opciones.map(String).slice(0, 40) }));
   }
-  // perfil.html lo llama al abrir y después de guardar: datos, foto, ciudad, márgenes, combos y tiendas quedan al día sin esperar.
   ruta('POST', '/vendedor/sincronizar', async ({ req }) => {
     const s = await sesion(req);
     memo.borrar('u:' + s.uid); memo.borrar('alDia:' + s.uid); memo.borrar('bajas'); memo.borrar('ctx');
@@ -1696,7 +1555,6 @@ function crearApp(deps) {
     const { s, u } = await vendedor(req), b = await cuerpo(req), extra = {};
     if (b.genero !== undefined) extra.genero = ['vendedor', 'vendedora'].includes(b.genero) ? b.genero : '';
     if (b.activo !== undefined) extra.activo = !!b.activo;
-    // Ubicación del teléfono, si el vendedor la comparte; null vuelve a usar su domicilio.
     if (b.ubicacion !== undefined) {
       const { lat, lon } = b.ubicacion || {};
       if (b.ubicacion && !(Math.abs(Number(lat)) <= 90 && Math.abs(Number(lon)) <= 180)) falla(400, 'No pudimos leer tu ubicación');
@@ -1707,11 +1565,10 @@ function crearApp(deps) {
     return { perfil: tarjeta(pf), activo: !!pf.activo, ubicacion: pf.telefonoUbic ? 'telefono' : 'domicilio' };
   });
 
-  // ── Compra ───────────────────────────────────────────────────
   ruta('GET', '/costos', async () => ({ retiro: COSTO_RETIRO, domicilio: COSTO_DOMICILIO }));
   ruta('POST', '/comprar', async ({ req, fondo }) => {
     const { s, c, ruta: rutaCliente } = await cliente(req), b = await cuerpo(req);
-    memo.borrar('ctx'); // stock y precios del momento, sin memoria
+    memo.borrar('ctx');
     const claveCompra = /^[\w-]{10,60}$/.test(b.clave || '') ? b.clave : falla(400, 'Volvé a abrir el producto e intentá de nuevo');
     if (b.aceptoTerminos !== true || b.aceptoPrivacidad !== true) falla(400, 'Tenés que aceptar los términos y la política de privacidad');
 
@@ -1722,7 +1579,6 @@ function crearApp(deps) {
       falla(409, 'Este pedido ya se está procesando. Miralo en "Mis pedidos" antes de volver a intentar.', { verPedidos: true });
     }
 
-    // 1) Qué se compra, con precio calculado acá (nunca se confía en el navegador)
     const pub = b.publicacion ? await pubPorId(b.publicacion) : null;
     if (b.publicacion && (!pub || pub.estado !== 'activa')) falla(404, 'Esta publicación ya no está disponible');
     const esCombo = !!(pub && b.combo);
@@ -1741,7 +1597,6 @@ function crearApp(deps) {
       if (pub.tipo !== 'combo') falla(400, 'Esta publicación no es un combo');
       const vivo = await bd.leer(`usuarios/${pub.uid}/combos/${pub.combo.id}`);
       if (!vivo || vivo.activo === false) falla(409, 'Este combo ya no está disponible');
-      // Se compran los productos que el combo tiene hoy (los mismos que muestra la publicación).
       let delCombo = pub.productos;
       if (Array.isArray(vivo.productos) && vivo.productos.length && vivo.productos.map(x => Number(x.id)).sort().join() !== pub.productos.map(x => Number(x.id)).sort().join()) {
         delCombo = vivo.productos.map(x => { const e = buscarEnTienda(ctx, tiendaId, x.id, x.nombre); if (!e || !e.prod) falla(409, 'Este combo ya no está disponible'); return { cat: e.cat, id: Number(e.prod.id) }; });
@@ -1758,11 +1613,9 @@ function crearApp(deps) {
       datos.forEach((x, i) => {
         const precio = i === datos.length - 1 ? Math.max(0, total - acum) : suma > 0 ? Math.round(total * x.antes / suma) : Math.round(total / datos.length);
         acum += precio;
-        // Siempre 1: el servidor de pedidos valida el precio de UN combo por pedido.
         renglones.push({ ...x, precio, cantidad: 1, comboRealId: pub.combo.id });
       });
     } else {
-      // Un producto, o varios seleccionados de la misma publicación ("Comprar seleccionados").
       const items = Array.isArray(b.items) && b.items.length ? b.items.slice(0, 20) : [{ cat: b.cat, id: b.id, seleccion: b.seleccion, cantidad: b.cantidad }];
       if (Array.isArray(b.items) && b.items.length && !pub) falla(400, 'Elegí los productos desde una publicación');
       const vistos = new Set();
@@ -1785,7 +1638,6 @@ function crearApp(deps) {
     const total = subtotal + costoEntrega;
     if (!vacio(b.totalVisto) && num(b.totalVisto) !== total) falla(409, 'El precio cambió mientras comprabas. Revisá el nuevo total antes de confirmar.', { cambioPrecio: true, total });
 
-    // 2) Datos de envío
     const envio = { ...c, ...(await leerDatosCliente(b.envio || {})) };
     const falta = faltantes(envio).map(x => x.nombre);
     if (falta.length) falla(400, 'Completá los campos obligatorios (*): ' + falta.join(', '), { faltan: faltantes(envio) });
@@ -1796,7 +1648,6 @@ function crearApp(deps) {
       await bd.guardar(rutaCliente, g); await publicarFichaCliente(c.perfilId, s.uid, { ...c, ...g });
     }
 
-    // 3) Reserva de la clave: si el cliente toca dos veces, sale un solo pedido
     const idRed = idReciente();
     if (!(await bd.crear(`clavesRed/${s.uid}_${claveCompra}`, { pedido: idRed, creadoEn: Date.now() }))) falla(409, 'Este pedido ya se está procesando', { verPedidos: true });
     const registro = { clienteUid: s.uid, clientePerfil: c.perfilId, clienteNombre: `${envio.nombre} ${envio.apellido}`, vendedorUid: pf.uid, vendedorPerfil: pf.id, publicacion: pub ? pub.id : '',
@@ -1804,7 +1655,6 @@ function crearApp(deps) {
       subtotal, costoEntrega, total, entrega, estado: 'procesando', creadoEn: Date.now() };
     await bd.guardar('pedidosRed/' + idRed, registro);
 
-    // 4) Pedido en Revende Ways: mismo formato que tienda.html
     const ahora = new Date();
     const fecha = ahora.toLocaleDateString('es-AR', { timeZone: ZONA }), hora = ahora.toLocaleTimeString('es-AR', { timeZone: ZONA, hour: '2-digit', minute: '2-digit' });
     const payload = {
@@ -1837,14 +1687,10 @@ function crearApp(deps) {
   const textoSeleccion = s => [s.molderia ? (s.molderia === 'hombre' ? 'Hombre' : 'Mujer') : '', s.talle ? 'Talle ' + s.talle : '', s.variante || '', s.color ? 'Color ' + s.color : ''].filter(Boolean).join(' · ');
   async function enlaceWhatsapp(p) {
     const u = await usuarioRW(p.vendedorUid);
-    // Mismo mensaje que tienda.html
     const msg = `Hola ${limpio(u.nombre, 40)} acabo de confirmar un pedido en tu tienda a nombre de ${p.clienteNombre}, espero la factura pendiente de pago. Muchas gracias ♥`;
     return `https://wa.me/${whatsappAR(u.whatsappRevendedor || u.telefono)}?text=${encodeURIComponent(msg)}`;
   }
 
-  // ── Pedidos, entrega y calificación ──────────────────────────
-  // En Revende Ways, "entregado" significa que el vendedor APROBÓ el pedido.
-  // Por eso la entrega real al cliente se guarda acá, en pedidosRed.entregadoEn.
   const rutaPedidoRW = d => `usuarios/${d.vendedorUid}/pedidos/${d.pedidoId}`;
   async function situacion(d, leido) {
     if (d.estado !== 'enviado') return d.estado;
@@ -1897,7 +1743,6 @@ function crearApp(deps) {
     return { calificado: n };
   });
 
-  // ── Recomendaciones ──────────────────────────────────────────
   ruta('GET', '/recomendados', async ({ req }) => {
     const { s, c } = await cliente(req);
     const i = (await bd.leer('interesesCliente/' + s.uid)) || {};
@@ -1930,7 +1775,6 @@ function crearApp(deps) {
     return { ok: true };
   });
 
-  // ── Denuncias, bloqueos y moderación ─────────────────────────
   ruta('POST', '/denuncias', async ({ req }) => {
     const { s } = await cliente(req), b = await cuerpo(req), pub = await pubPorId(b.publicacion);
     if (!pub || pub.estado === 'eliminada') falla(404, 'Esta publicación ya no existe');
@@ -1957,7 +1801,6 @@ function crearApp(deps) {
     for (let i = 0; i < real.length; i++) dif |= real.charCodeAt(i) ^ (k.charCodeAt(i) || 0);
     if (!real || dif) falla(403, 'No autorizado');
   }
-  // Categorías para los filtros: las de siempre, menos las ocultas, más las creadas en el panel.
   ruta('GET', '/categorias', async () => {
     const ctx = await contexto();
     return { categorias: ['perfumes', 'calzados', 'belleza', 'indumentaria', 'lenceria', 'bazar', 'jugueteria', 'libreria', 'suplementos', 'electronicos', ...ctx.extras]
@@ -1982,7 +1825,6 @@ function crearApp(deps) {
     return { ok: true };
   });
 
-  // ═════════════════════════════════════════════════════════════
   async function atender(req, esperar) {
     const url = new URL(req.url);
     const fondo = p => { const q = Promise.resolve(p).catch(e => console.error('fondo:', e && e.message)); if (esperar) esperar(q); return q; };
@@ -2011,14 +1853,12 @@ function crearApp(deps) {
       return json({ ok: false, error: 'Tuvimos un problema. Intentá de nuevo en unos segundos.' }, 500);
     }
   }
-  // ── Compartir ────────────────────────────────────────────────
   const pesosAR = n => '$' + Math.round(num(n)).toLocaleString('es-AR');
   const fotoAbsoluta = (u, origen) => (!u ? '' : /^https:\/\//.test(u) ? u : String(u).startsWith('/fotos/') ? origen + u : '');
   async function imagenesDePublicacion(pub) {
     const h = await hidratar(pub, null);
     return [...(h.productos || []).map(x => x.imagen), ...(h.propios || []).flatMap(x => x.fotos || []), ...(h.fotos || [])].filter(Boolean);
   }
-  // Vista previa (etiquetas og:) para WhatsApp, Facebook e Instagram de /p/:id y /t/:vendedor/:tienda.
   async function vistaPrevia(camino, origen) {
     let m = /^\/p\/([\w-]{6,60})$/.exec(camino);
     if (m) {
@@ -2047,9 +1887,6 @@ function crearApp(deps) {
     }
     return null;
   }
-  // Imagen de una publicación o de un vendedor, con permiso para dibujarla en la
-  // historia de Instagram. Solo sirve imágenes que ya son de esa publicación o perfil:
-  // no se puede usar para traer cualquier dirección.
   ruta('GET', '/imagen', async ({ q }) => {
     let u = '';
     if (q.get('pub')) { const pub = await pubPorId(q.get('pub')); if (pub && pub.estado === 'activa') u = (await imagenesDePublicacion(pub))[Math.max(0, Math.min(8, num(q.get('i'))))] || ''; }
@@ -2067,8 +1904,6 @@ function crearApp(deps) {
     } else falla(404, 'Sin imagen');
     return new Response(cuerpo, { headers: { 'Content-Type': tipo, 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'" } });
   });
-  // Consulta nueva: busca vendedores cuyos productos coinciden con lo que se pide y les avisa.
-  // Hasta 15 por consulta (primero los más cercanos) y hasta 30 avisos de este tipo por vendedor por día.
   async function avisarPorConsulta(pub) {
     const ts = tokens(pub.texto || ''); if (!ts.length) return;
     const cats = new Set(ts.map(categoriaDePalabra).filter(Boolean).map(listaDeCat)), autor = await perfilPorId(pub.autorId);
@@ -2081,7 +1916,6 @@ function crearApp(deps) {
       if (n >= 0.7) sumar(p.autorId, n);
     }
     if (cats.size) {
-      // Tiendas de Revende Ways del rubro, aunque no hayan publicado en la red.
       const indice = await indiceTiendas(x => x), uids = indice.filter(([uid, , tt]) => uid !== pub.uid && tt.some(t => catsDeTienda(t).some(c => cats.has(listaDeCat(c))))).map(x => x[0]).slice(0, 200);
       const vinc = await bd.leerVarios(uids.map(u => 'vinculosRed/' + u));
       vinc.forEach(x => { if (x && x.vendedor) sumar(x.vendedor, 0.8); });
@@ -2106,7 +1940,6 @@ function crearApp(deps) {
       enviados++;
     }
   }
-  // Vendedores para vos: según intereses, afinidad y cercanía, con fotos de su catálogo.
   ruta('GET', '/sugeridos', async ({ req }) => {
     const v = await visitante(req);
     if (v.s) conUbicacion(v, req);
@@ -2135,7 +1968,6 @@ function crearApp(deps) {
     }
     return { vendedores: l.sort((a, b) => b.pts - a.pts || (a.id < b.id ? -1 : 1)).slice(0, 8).map(x => x.item) };
   });
-  // Compartir se hace en el teléfono: la página avisa para que llegue la notificación.
   ruta('POST', '/compartidos', async ({ req }) => {
     const v = await visitante(req), b = await cuerpo(req);
     if (!v.s) return { ok: true };
@@ -2179,9 +2011,58 @@ function crearApp(deps) {
     await Promise.all(l.map(d => bd.guardar('notificacionesRed/' + d.id, { leida: true })));
     return { ok: true };
   });
+  ruta('POST', '/perfil/:id/seguir', async ({ req, p }) => {
+    const v = await miembro(req), pf = await perfilPorId(p.id);
+    if (!pf || (pf.tipo === 'cliente' && pf.activo === false)) falla(404, 'No encontramos este perfil');
+    if (pf.uid === v.s.uid) falla(400, 'No podés seguirte a vos mismo');
+    const quien = await perfilQueActua(v, null), r = `seguidoresRed/${quien}_${pf.id}`;
+    await limitar(v.s.uid, 'seguir', 200);
+    let sigo;
+    if (await bd.crear(r, { seguidor: quien, seguido: pf.id, uid: v.s.uid, creadoEn: Date.now() })) { await Promise.all([bd.sumar('perfilesPublicos/' + pf.id, { seguidores: 1 }), bd.sumar('perfilesPublicos/' + quien, { siguiendo: 1 })]); sigo = true; }
+    else { await bd.borrar(r); await Promise.all([bd.sumar('perfilesPublicos/' + pf.id, { seguidores: -1 }), bd.sumar('perfilesPublicos/' + quien, { siguiendo: -1 })]); sigo = false; }
+    memo.borrar('p:' + pf.id); memo.borrar('p:' + quien);
+    if (sigo) await Promise.all([sumarAfinidad(v.s.uid, pf.id, 4), avisar(pf.uid, quien, 'seguir', {}, pf.id)]);
+    return { sigo, seguidores: Math.max(0, num(pf.seguidores) + (sigo ? 1 : -1)) };
+  });
+  ruta('GET', '/siguiendo', async ({ req, q }) => {
+    const v = await visitante(req);
+    const ids = String(q.get('perfiles') || '').split(',').filter(x => /^[vc][a-z0-9]{6,20}$/.test(x)).slice(0, 40);
+    if (!v.s || !ids.length) return { sigo: [] };
+    const mios = [v.c && v.c.perfilId, (await vinculo(v.s.uid)).vendedor].filter(Boolean);
+    const docs = await bd.leerVarios(ids.flatMap(id => mios.map(m => `seguidoresRed/${m}_${id}`)));
+    return { sigo: ids.filter((_, i) => mios.some((_, k) => !!docs[i * mios.length + k])) };
+  });
+  ruta('GET', '/perfil/:id/seguidores', async ({ req, p, q }) => {
+    const v = await visitante(req), pf = await perfilPorId(p.id);
+    if (!pf) falla(404, 'No encontramos este perfil');
+    const siguiendo = q.get('tipo') === 'siguiendo';
+    const l = await bd.consultar('seguidoresRed', { donde: siguiendo ? { seguidor: pf.id } : { seguido: pf.id }, limite: 200 });
+    const ids = l.map(d => (siguiendo ? d.datos.seguido : d.datos.seguidor));
+    await precargar([], ids);
+    const perfiles = [];
+    for (const id of ids) { const x = await perfilPorId(id); if (x && !v.bloqueados.includes(id)) perfiles.push(tarjeta(x, v.lugar)); }
+    return { perfiles };
+  });
+  ruta('GET', '/perfil/:id/catalogos', async ({ req, p, q }) => {
+    const v = await visitante(req), pf = await perfilPorId(p.id);
+    if (!pf) falla(404, 'No encontramos este perfil');
+    const vin = await vinculo(pf.uid), ids = [...new Set([vin.cliente, vin.vendedor, pf.id].filter(Boolean))], opciones = [];
+    for (const id of ids) {
+      const x = await perfilPorId(id); if (!x) continue;
+      const pubs = (await bd.consultar('publicaciones', { donde: { autorId: id }, limite: 300 })).map(d => d.datos).filter(z => z.estado === 'activa' && z.tipo === 'venta');
+      const n = pubs.reduce((s, z) => s + (z.propios || []).length, 0);
+      if (n) opciones.push({ tipo: 'propios', perfil: id, nombre: (x.estetica && x.estetica.nombre) || 'Catálogo de productos propios', productos: n });
+    }
+    const vend = vin.vendedor && await perfilPorId(vin.vendedor);
+    if (vend) {
+      const u = await usuarioRW(vend.uid), oc = vend.tiendasOcultas || [], actual = limpio(q.get('t'), 60);
+      const ts = (await tiendasDe(vend.uid, u)).filter(x => x.activa && !oc.includes(x.id)).sort((a, b) => (b.id === actual) - (a.id === actual));
+      for (const x of ts) opciones.push({ tipo: 'tienda', vendedor: vend.id, tienda: x.id, nombre: x.nombre, categoria: x.categoria });
+    }
+    return { opciones };
+  });
   const HEX = /^#[0-9A-Fa-f]{6}$/;
   async function misPerfiles(v) { return [v.c && v.c.perfilId, v.s && (await vinculo(v.s.uid)).vendedor].filter(Boolean); }
-  // Estética del catálogo: nombre de la marca y colores (solo códigos #RRGGBB).
   ruta('PATCH', '/perfil/:id/estetica', async ({ req, p }) => {
     const v = await miembro(req), b = await cuerpo(req);
     if (!(await misPerfiles(v)).includes(p.id)) falla(403, 'Solo podés cambiar tu propio catálogo');
@@ -2191,7 +2072,6 @@ function crearApp(deps) {
     await bd.guardar('perfilesPublicos/' + p.id, { estetica }); memo.borrar('p:' + p.id);
     return { estetica };
   });
-  // Mostrar u ocultar una tienda de Revende Ways en el perfil.
   ruta('POST', '/vendedor/tiendas/visibilidad', async ({ req }) => {
     const { s, u } = await vendedor(req), b = await cuerpo(req), pf = await perfilVendedor(s.uid, u), t = limpio(b.tienda, 60);
     if (!(await tiendasDe(s.uid, u)).some(x => x.id === t)) falla(404, 'No encontramos esa tienda');
@@ -2200,7 +2080,6 @@ function crearApp(deps) {
     for (const k of ['indiceTiendas', 'vendedores', 'sociedades']) memo.borrar(k);
     return { tienda: t, visible: !l.has(t) };
   });
-  // Panel de gestión: números de sus publicaciones y lo que recibió.
   ruta('GET', '/panel', async ({ req }) => {
     const v = await miembro(req), mios = await misPerfiles(v);
     const pubs = (await Promise.all(mios.map(id => bd.consultar('publicaciones', { donde: { autorId: id }, limite: 300 })))).flat().map(d => ({ id: d.id, ...d.datos })).filter(x => ['activa', 'pausada', 'revision'].includes(x.estado));
@@ -2217,9 +2096,6 @@ function crearApp(deps) {
   return { atender, vistaPrevia };
 }
 
-// ═══════════════════════════════════════════════════════════════
-// BASE DE DATOS EN MEMORIA (modo demostración y pruebas)
-// ═══════════════════════════════════════════════════════════════
 function bdMemoria(inicial = {}, alCambiar = () => {}) {
   const d = new Map(Object.entries(inicial));
   const copia = v => (v === undefined ? null : structuredClone(v));
@@ -2239,9 +2115,6 @@ function bdMemoria(inicial = {}, alCambiar = () => {}) {
   };
 }
 
-// ═══════════════════════════════════════════════════════════════
-// FIRESTORE (REST con la cuenta de servicio, igual que los demás Workers)
-// ═══════════════════════════════════════════════════════════════
 const b64u = s => btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
 
@@ -2312,7 +2185,6 @@ function bdFirestore(env) {
     async sumar(r, v) {
       await llamar(`${raiz}:commit`, 'POST', { writes: [{ transform: { document: `${raiz}/${r}`, fieldTransforms: Object.entries(v).map(([k, n]) => ({ fieldPath: k, increment: aValor(n) })) } }] });
     },
-    // Solo filtros de igualdad, ordenados por identificador: no requiere índices compuestos.
     async consultar(col, { donde = {}, limite = 100, campos } = {}) {
       const partes = col.split('/'), ultima = partes.pop(), padre = partes.length ? raiz + '/' + ruta(partes.join('/')) : raiz;
       const f = Object.entries(donde).map(([k, v]) => ({ fieldFilter: { field: { fieldPath: k }, op: 'EQUAL', value: aValor(v) } }));
@@ -2325,7 +2197,6 @@ function bdFirestore(env) {
   };
 }
 
-// ── Verificación de la sesión de Firebase ────────────────────────
 function verificadorFirebase(env) {
   let llaves = null, vence = 0;
   async function traer() {
@@ -2350,7 +2221,6 @@ function verificadorFirebase(env) {
   };
 }
 
-// ── Conexión con los Workers existentes de Revende Ways ──────────
 function dependencias(env, catalogo) {
   const URLS = {
     precios: env.URL_PRECIOS || 'https://preciosmayoristasrevendedores.tuweb.workers.dev',
@@ -2362,15 +2232,10 @@ function dependencias(env, catalogo) {
     const r = new Request(URLS[w] + camino, { ...init, signal: AbortSignal.timeout(12000) });
     return ligas[w] ? ligas[w].fetch(r) : fetch(r);
   };
-  // Para cuando /api/products deje de ser público (ver PLAN_INTEGRACION.md).
   const credencial = env.CLAVE_PRECIOS ? { headers: { 'X-Servicio-Key': env.CLAVE_PRECIOS } } : {};
   const leer = async (w, c) => { const r = await llamar(w, c, credencial); if (!r.ok) throw new Error(`${w}${c} respondió ${r.status}`); return r.json(); };
   return {
     env, bd: bdFirestore(env), verificarToken: verificadorFirebase(env),
-    // Catálogo base: se lee de tienda.html (cada 30 minutos, ver contexto()), con el
-    // mismo método que herramientas/importar-catalogo.html y sin copiar nunca el costo.
-    // Si no se puede leer, sigue con la última copia buena (guardada en R2, fuera de
-    // /fotos/) o con src/catalogo.json. Nunca viaja al navegador: tiene precios mayoristas.
     async catalogoBase() {
       const total = c => Object.values(c || {}).reduce((n, l) => n + (Array.isArray(l) ? l.length : 0), 0);
       const COPIA = 'sistema/catalogo-base.json';
@@ -2380,7 +2245,6 @@ function dependencias(env, catalogo) {
         const r = await fetch(env.URL_TIENDA || 'https://revendeways.shop/tienda.html', { signal: AbortSignal.timeout(15000), cf: { cacheTtl: 600 } });
         if (!r.ok) throw new Error('tienda.html respondió ' + r.status);
         const nuevo = importarCatalogo(await r.text()).catalogo;
-        // Si de golpe aparecen muchos menos productos, es más probable un error de lectura que una baja masiva.
         const esperado = Math.max(total(await copia()), total(catalogo));
         if (!total(nuevo) || total(nuevo) < esperado * 0.6) throw new Error(`tienda.html trajo ${total(nuevo)} productos (se esperaban unos ${esperado})`);
         if (env.FOTOS && JSON.stringify(nuevo) !== JSON.stringify(await copia())) await env.FOTOS.put(COPIA, JSON.stringify(nuevo), { httpMetadata: { contentType: 'application/json' } });
@@ -2447,7 +2311,6 @@ async function paginaCompartida(req, env, ctx, catalogo, url) {
     let cuentaOk = false; try { cuentaOk = !!JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_KEY).private_key; } catch (_) {}
     if (cuentaOk && env.FIREBASE_PROJECT_ID && !env.FIREBASE_PROJECT_ID.startsWith('COPIAR')) { app = app || crearApp(dependencias(env, catalogo)); v = await app.vistaPrevia(url.pathname, url.origin); }
   } catch (e) { console.warn('vista previa:', e && e.message); }
-  // Los archivos de la página se piden desde la raíz, no desde /p/...
   const html = (await res.text()).replace(/<title>[^<]*<\/title>/, etiquetasVista(v)).replace('src="config.js"', 'src="/config.js"').replace(/src="wayshop\.png"/g, 'src="/wayshop.png"');
   const h = new Headers(res.headers); h.set('Content-Type', 'text/html; charset=utf-8'); h.set('Cache-Control', 'public, max-age=120'); h.delete('Content-Length'); h.delete('ETag');
   return new Response(html, { status: v ? 200 : 404, headers: h });
@@ -2460,13 +2323,9 @@ export default {
       if (!o) return new Response('No encontrada', { status: 404 });
       return new Response(o.body, { headers: { 'Content-Type': o.httpMetadata.contentType, 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'" } });
     }
-    // Enlaces para compartir: /p/:publicacion y /t/:vendedor/:tienda. Es la misma página,
-    // con la vista previa (foto, título, precio) que leen WhatsApp, Facebook e Instagram.
     if (req.method === 'GET' && /^\/(p|t|c)\/[\w/-]+$/.test(url.pathname) && env.ASSETS) return paginaCompartida(req, env, ctx, catalogo, url);
-    // Las páginas van con el Worker (wrangler deploy) o en otro dominio. Pegado a mano en Cloudflare, solo hay API.
     if (!url.pathname.startsWith('/api/')) return env.ASSETS ? env.ASSETS.fetch(req) : Response.json({ ok: true, servicio: 'red-social', ayuda: 'API en /api/*' });
     let cuentaOk = false; try { cuentaOk = !!JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_KEY).private_key; } catch (_) {}
-    // Autodiagnóstico para la puesta en marcha: dice qué falta configurar, nunca los valores.
     if (url.pathname === '/api/salud') {
       const firebase = cuentaOk && !!env.FIREBASE_PROJECT_ID && !env.FIREBASE_PROJECT_ID.startsWith('COPIAR');
       let productos = 0; try { productos = Object.values(await dependencias(env, catalogo).catalogoBase()).reduce((n, l) => n + l.length, 0); } catch (_) {}
@@ -2476,6 +2335,5 @@ export default {
     app = app || crearApp(dependencias(env, catalogo));
     return app.atender(req, p => ctx.waitUntil(p));
   },
-  // Para el modo demostración y las pruebas
   _interno: { crearApp, bdMemoria, bdFirestore, dependencias, etiquetasVista, paginaCompartida, whatsappAR, precioVenta, opcionesDe, tokens, parecidas, categoriaDePalabra },
 };
