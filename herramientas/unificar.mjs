@@ -1,11 +1,3 @@
-// publico/redsocial.html ya es un solo archivo: estilos, funciones, registro
-// (?pagina=registro) y demostración adentro. Se edita directamente.
-//
-// Este script solo renueva la demostración que va adentro, para que use la
-// misma lógica que el servidor actual (src/). Correrlo cada vez que cambie
-// algo en src/:
-//   npm run unico   →   actualiza la demostración dentro de publico/redsocial.html
-//                       y arma unico/redsocialworker.js (el Worker en un archivo)
 import { readFileSync as leer, writeFileSync } from 'node:fs';
 const ruta = new URL('../publico/redsocial.html', import.meta.url);
 const html = leer(ruta, 'utf8');
