@@ -1,5 +1,3 @@
-// Datos INVENTADOS para ver la red social funcionando sin conectarla.
-// Ninguna persona, teléfono ni publicación es real.
 const dibujo = (emoji, a, b) => 'data:image/svg+xml,' + encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="400" height="400" fill="url(#g)"/><text x="200" y="262" font-size="170" text-anchor="middle">${emoji}</text></svg>`);
 
@@ -45,7 +43,6 @@ export const usuarios = {
   ven_lucia: vend('RW-DEMO1', 'Lucía', 'Ferreyra', 'Bahía Blanca', 'Buenos Aires', '2910000001', {
     configTiendaAll: { perfumes: margen(60, 'Aromas de Lucía'), calzados: margen(40, 'Pisadas BB') },
     promocionesTienda: { perfumes: { nombre: 'Semana del perfume', activo: true, rangos: [{ de: 0, hasta: 30000, porcentaje: 15 }] } },
-    // Colores de "Configurar mi tienda", como los guarda Revende Ways.
     coloresTiendaPorCat: { perfumes: '#DD5FBB' },
     coloresExtraTienda: { perfumes: { colorFondo: '#FDF2F8', colorContorno: '#DD5FBB', colorNombre: '#1A1A1A', colorPrecio: '#0066FF' } } }),
   ven_martin: vend('RW-DEMO2', 'Martín', 'Sosa', 'Bahía Blanca', 'Buenos Aires', '2910000002', { configTiendaAll: { calzados: margen(52), bazar: margen(45, 'Casa Sosa') } }),
@@ -95,7 +92,6 @@ const LOCALIDADES = [['Bahía Blanca', 'Buenos Aires', -38.718, -62.266], ['Punt
   ['San Miguel de Tucumán', 'Tucumán', -26.808, -65.217], ['Posadas', 'Misiones', -27.367, -55.896], ['Salta', 'Salta', -24.782, -65.412]];
 const plano = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
-// Dependencias simuladas. "bd" es la base en memoria.
 export function dependenciasDemo(bd, env = {}) {
   return {
     bd, env: { DEMO: true, ...env },
