@@ -1,17 +1,3 @@
-// ═══════════════════════════════════════════════════════════════
-// PUBLICADOR DE VENDEDORES
-// ---------------------------------------------------------------
-// Ventana para publicar combos, promociones y productos en la red social.
-// La usa perfil.html con UNA línea. En redsocial.html solo entran clientes.
-//
-//   <script src="https://redsocialworker.tuweb.workers.dev/publicador.js" charset="utf-8"
-//     data-api="https://redsocialworker.tuweb.workers.dev" data-lugar="#CONTENEDOR" defer></script>
-//
-// Después de guardar datos, foto, márgenes o combos:  window.RWPublicador?.sincronizar()
-//
-// En perfil.html usa la sesión de Firebase que ya está abierta en esa página.
-// No depende de ningún otro archivo ni modifica estilos de la página.
-// ═══════════════════════════════════════════════════════════════
 (() => {
   const guion = document.currentScript, origen = (guion && guion.dataset.api) || (guion && guion.src ? new URL(guion.src).origin : '');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -35,7 +21,6 @@
   .rwp-lanzar{display:flex;align-items:center;justify-content:center;width:100%;min-height:46px;margin:0 0 14px;border:0;border-radius:8px;background:#06f;color:#fff;font:700 15px 'DM Sans',system-ui,sans-serif;cursor:pointer}`;
   function estilos() { if (document.getElementById('rwp-css')) return; const s = document.createElement('style'); s.id = 'rwp-css'; s.textContent = CSS; document.head.append(s); }
 
-  // Producto propio desde perfil.html: los mismos campos que en Wayshop.
   async function achicar(archivo) {
     if (!/^image\//.test(archivo.type)) throw new Error('Elegí una imagen');
     let m; try { m = await createImageBitmap(archivo); } catch (_) { throw new Error('No pudimos leer esa imagen. Probá con JPG o PNG.'); }
@@ -91,7 +76,6 @@
     d.innerHTML = '<header><h2>Crear publicación</h2><button class="x" type="button" aria-label="Cerrar">×</button></header><div class="c"><p class="n">Buscando tus tiendas...</p></div>';
     document.body.append(d); d.addEventListener('close', () => d.remove()); d.showModal(); $('.x').onclick = () => d.close();
     const mal = t => { const e = $('.e'); if (e) { e.textContent = t; e.hidden = !t; if (t) e.scrollIntoView({ block: 'nearest' }); } };
-    // Primero: ¿productos de Revende Ways o un producto propio?
     $('.c').innerHTML = '<p class="n">¿Qué querés publicar?</p><button class="p" type="button" data-q="rw">Productos de Revende Ways</button><button class="p cl" type="button" data-q="propio">Producto propio</button>';
     const cual = await new Promise(ok => { $('.c').onclick = e => { const b = e.target.closest('[data-q]'); if (b) ok(b.dataset.q); }; d.addEventListener('close', () => ok(null)); });
     $('.c').onclick = null;
@@ -113,7 +97,6 @@
       ${genero ? '' : '<div><span class="r">En los avisos, ¿cómo te nombramos?</span><div class="seg gen" role="group"><button type="button" data-g="vendedora">La vendedora</button><button type="button" data-g="vendedor">El vendedor</button></div></div>'}`;
     d.insertAdjacentHTML('beforeend', '<footer><button class="p" type="button">Publicar</button></footer>');
 
-    // Por defecto se usa el domicilio de su perfil. Puede usar la del teléfono, guardada de forma aproximada.
     const ubicar = t => { $('.ubt').textContent = t === 'telefono' ? 'Usamos la ubicación de tu teléfono (aproximada).' : 'Usamos el domicilio de tu perfil.'; $('.ubb').textContent = t === 'telefono' ? 'Usar mi domicilio' : 'Usar la de mi teléfono'; $('.ubb').dataset.t = t; $('.ubb').disabled = false; };
     ubicar(est.op.ubicacion);
     $('.ubb').onclick = async e => {
@@ -181,7 +164,6 @@
     };
     est.tipo = est.op.combos.length ? 'combo' : 'productos'; est.tienda = activas[0].id; dibujar();
   }
-  // ── Mis publicaciones: editar el texto, pausar o eliminar ──
   async function misPublicaciones({ pedir }) {
     estilos();
     const d = document.createElement('dialog'); d.className = 'rwp'; d.setAttribute('aria-label', 'Mis publicaciones');
@@ -208,9 +190,6 @@
   }
   window.RWPublicador = { abrir, misPublicaciones, sincronizar: async () => null };
 
-  // ── Uso automático dentro de perfil.html ─────────────────────
-  // ── Ingreso ──────────────────────────────────────────────────
-  // La contraseña va solo a datosderevendedor (como en perfil.html), nunca a la red.
   const DATOS = (guion && guion.dataset.datos) || 'https://datosderevendedor.tuweb.workers.dev';
   const usuarioFirebase = () => { try { return window.firebase && firebase.auth && firebase.apps && firebase.apps.length ? firebase.auth().currentUser : null; } catch (_) { return null; } };
   const leerLocal = k => { try { return localStorage.getItem(k) || ''; } catch (_) { return ''; } };
@@ -225,7 +204,6 @@
     try { sessionStorage.setItem('rwClaveSeguridadSesion', clave); } catch (_) {}
     return usuarioFirebase();
   }
-  // Sin preguntar: si en esta pestaña ya confirmó su contraseña de seguridad en perfil.html.
   async function entrarSolo() {
     let guardada = ''; try { guardada = sessionStorage.getItem('rwClaveSeguridadSesion') || ''; } catch (_) {}
     if (!guardada || !codigoLocal() || !window.firebase) return null;
@@ -278,9 +256,6 @@
     estilos();
     const b = document.createElement('button'); b.type = 'button'; b.className = 'rwp-lanzar'; b.textContent = 'Publicar en la red social';
     const m = document.createElement('button'); m.type = 'button'; m.className = 'rwp-lanzar claro'; m.textContent = 'Mis publicaciones';
-    // Usa la sesión de Firebase de perfil.html. Si la página se abrió con el
-    // código de revendedor (sin sesión de Firebase en este dominio), la abre con
-    // la contraseña de seguridad, igual que "Ver datos privados" de perfil.html.
     const sesion = async callado => {
       if (window.RW_PRUEBA) return window.RW_PRUEBA;
       const u = usuarioFirebase() || (await entrarSolo()) || (callado ? null : await pedirIngreso());
@@ -295,9 +270,7 @@
     b.onclick = async () => { b.disabled = true; try { const pedir = await sesion(); if (pedir) abrir({ pedir, alPublicar() { b.textContent = '¡Publicado! Publicar otra vez'; } }); } finally { b.disabled = false; } };
     m.onclick = async () => { m.disabled = true; try { const pedir = await sesion(); if (pedir) misPublicaciones({ pedir }); } finally { m.disabled = false; } };
     donde.prepend(b, m);
-    // Lleva a la red lo último guardado en perfil.html. Nunca interrumpe la página: si falla, devuelve null.
     window.RWPublicador.sincronizar = async () => { const pedir = await sesion(true); if (!pedir) return null; try { return await pedir('POST', '/vendedor/sincronizar'); } catch (_) { return null; } };
-    // Además, una vez al abrir la página con la sesión iniciada.
     if (window.RW_PRUEBA) window.RWPublicador.sincronizar();
     else if (window.firebase && firebase.auth) try { const soltar = firebase.auth().onAuthStateChanged(u => { if (u) { soltar(); window.RWPublicador.sincronizar(); } }); } catch (_) {}
   };
