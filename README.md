@@ -21,7 +21,7 @@ Plataforma aparte, conectada a los vendedores, precios, stock, combos, sociedade
 | `src/catalogo_tienda.js` | Lee los productos de `tienda.html` sin ejecutarlo y sin copiar el costo. Lo usan el servidor y el importador |
 | `src/demo.js`, `src/demo_datos.js` | Datos inventados de la demostración y de las pruebas |
 | `herramientas/importar-catalogo.html` | Arma `catalogo.json` a partir de `tienda.html` |
-| `pruebas/servidor.test.js` | 55 pruebas del servidor: `npm test` |
+| `pruebas/servidor.test.js` | 56 pruebas del servidor: `npm test` |
 | `herramientas/unificar.mjs` | Renueva la demostración que va dentro de `redsocial.html`. Se corre con `npm run unico` cada vez que cambia algo en `src/` |
 | `unico/redsocialworker.js` | El Worker en un solo archivo, por si se pega a mano en Cloudflare. Se genera con `npm run unico` |
 | `PROMPT_DESARROLLADOR.md` | Pedido completo para conectar `perfil.html`, con diagnóstico previo |
@@ -96,6 +96,10 @@ La cinta de navegación (Inicio, Perfil, Feed y Notificaciones) queda siempre vi
 - **¿Cómo vas a usar Wayshop hoy?** (arriba del Inicio): Cliente muestra lo que se vende, Vendedor muestra las consultas de clientes y Todo muestra todo. Se guarda en la cuenta (`POST /cuenta/uso`).
 - **Feed de emprendedores:** en Mi ciudad, lo más nuevo; al ampliar la distancia (hasta Todo el país), primero lo de más interacción con sus clientes. Lo de la ciudad de la persona siempre entra. Arriba, el ranking "Mejores emprendedores" del rango (`GET /ranking`) y "Contá tu experiencia" (publicación tipo `experiencia`, con foto, me gusta y comentarios). El rango se recuerda en ese navegador.
 - **Notificaciones:** me gusta (a publicaciones, tienda y foto), comentarios, compartidos y consultas por WhatsApp, con foto, nombre y apellido de quien lo hizo. Un me gusta o un compartido avisa una sola vez por persona.
+- **Panel de gestión → estadísticas (`GET /panel/estadisticas?dias=7|30|90`, solo el dueño):** primero las ventas por WhatsApp de productos propios (`consultasRed`), después las interacciones día por día (`notificacionesRed`) y, solo para vendedores de Revende Ways con tienda configurada, pedidos por aprobar, clientes y productos más vendidos (lectura de `usuarios/{uid}/pedidos`, `usuarios/{uid}/clientes` y `estadisticas`). Nunca devuelve ganancias, márgenes ni datos de contacto. Se guarda 5 minutos.
+- **Sexo (Hombre / Mujer):** en Mis datos; se guarda solo en `usuarioswayshop`. Si no hay, se lee el de Revende Ways (`usuarios.sexo`) sin escribir nada allá. Define "Tienda de la vendedora / del vendedor".
+- **Fotos de perfil al día:** lo que se edita en Wayshop (datos, foto, sexo) cambia solo Wayshop. Si alguien usa la foto de Revende Ways y la cambia allá, la copia de Wayshop se actualiza al recargar o, como máximo, en 1 hora (`GET /perfiles/fotos`).
+- **Seguir:** solo texto; azul "Seguir +", y verde "Seguido".
 - **Etiqueta Cliente / Vendedor:** solo en publicaciones (Cliente en consultas, Vendedor en ventas, Experiencia en el feed).
 - **Perfiles:** menú "…" en globo. De otra persona: Compartir perfil, Marcar como favorito (se ve en Guardados), Dejar un comentario (pestaña Comentarios, avisa en la campana), Ver catálogo, Copiar enlace, Denunciar y Bloquear. En el propio: Compartir, Copiar enlace, Cambiar foto, Panel de gestión, Ver mi catálogo y Cerrar sesión. "Mis publicaciones": todo el historial en grilla de 6 en 6, por más recientes o más antiguas.
 - **Estética:** se configura en Perfil > Catálogo (cortina "Configurar estética") y se aplica al catálogo y a las publicaciones de esa persona.
