@@ -1,5 +1,3 @@
-/* Red social de Revende Ways. Identidad de index.html y stock.html:
-   azul y verde, con DM Sans. El negro se usa SOLO en la línea del encabezado. */
 :root {
   --azul: #0066ff; --azul-osc: #0052cc; --azul-suave: #f0f4ff; --celeste: #dceaff;
   --verde: #1b7f3d; --verde-osc: #156432; --verde-suave: #f1fbf5; --degrade: linear-gradient(135deg, #1b7f3d, #22a34a);
@@ -22,7 +20,6 @@ h1, h2, h3 { line-height: 1.2; text-wrap: balance; } p { text-wrap: pretty; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .ico { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 
-/* ── Botones ── */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 10px 18px; border-radius: 8px; font-weight: 700; text-decoration: none; white-space: nowrap; transition: background .15s, transform .1s; }
 .btn:active { transform: scale(.98); }
 .btn:disabled { opacity: .55; cursor: not-allowed; }
@@ -35,7 +32,6 @@ h1, h2, h3 { line-height: 1.2; text-wrap: balance; } p { text-wrap: pretty; }
 .texto-btn { color: var(--azul-osc); font-weight: 700; padding: 8px 4px; min-height: 40px; }
 .redondo { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none; color: var(--texto2); } .redondo:hover { background: var(--gris); }
 
-/* ── Formularios ── */
 .campo { display: grid; gap: 5px; margin-bottom: 14px; position: relative; }
 .campo > label, .rotulo { font-weight: 600; font-size: 14px; }
 .ob { color: var(--rojo); font-weight: 800; }
@@ -54,7 +50,6 @@ h1, h2, h3 { line-height: 1.2; text-wrap: balance; } p { text-wrap: pretty; }
 .sugerencias small { color: var(--texto2); }
 .con-ojo { position: relative; } .con-ojo input { padding-right: 78px; } .con-ojo button { position: absolute; right: 4px; top: 3px; min-height: 40px; padding: 0 10px; font-size: 13px; font-weight: 700; color: var(--texto2); }
 
-/* ── Avisos en primer plano: <dialog> usa la capa superior del navegador ── */
 dialog { border: 0; padding: 0; color: inherit; background: var(--sup); max-width: none; max-height: none; }
 dialog::backdrop { background: rgb(0 0 0 / .55); }
 dialog.modal { margin: auto; width: min(430px, calc(100vw - 32px)); border-radius: 16px; padding: 24px; box-shadow: 0 16px 48px rgb(0 0 0 / .18); max-height: calc(100dvh - 32px); overflow: auto; }
@@ -70,7 +65,6 @@ dialog.hoja[open] { display: flex; flex-direction: column; animation: subir .32s
 @media (min-width: 760px) { dialog.hoja { margin: auto; border-radius: 16px; max-height: 88dvh; } }
 #toast { position: fixed; inset: auto 0 calc(24px + env(safe-area-inset-bottom)); margin: 0 auto; width: max-content; max-width: calc(100vw - 32px); border: 0; background: var(--sup); color: var(--texto); box-shadow: 0 6px 28px rgb(0 0 0 / .2); padding: 12px 18px; border-radius: 10px; font-weight: 600; font-size: 14px; }
 
-/* ── Estructura ── */
 .demo { background: var(--gris); color: var(--texto2); font-size: 13px; padding: 7px 14px; text-align: center; } .demo button { font-weight: 700; text-decoration: underline; padding: 2px 6px; color: inherit; }
 .cabecera { position: sticky; top: 0; z-index: 20; background: var(--sup); border-bottom: 2px solid var(--negro); }
 .cabecera > div { max-width: none; margin: auto; display: flex; align-items: center; gap: 14px; padding: 8px 16px; min-height: var(--barra); }
@@ -91,10 +85,8 @@ main { min-width: 0; } main:focus { outline: 0; }
 @media (min-width: 1000px) {
   .marco { max-width: none; grid-template-columns: minmax(0, 600px) minmax(0, 1fr); padding: 22px 16px 40px; }
   .lateral > div { position: sticky; top: calc(var(--barra) + 22px); }
-  /* 🔧 NUEVO: si la columna lateral no tiene nada para mostrar, no dejar la mitad de la pantalla en blanco */
   .marco:has(.lateral #lateral:empty) { grid-template-columns: minmax(0, 960px); justify-content: center; }
 }
-/* Menú: tres líneas arriba que abren un panel lateral */
 .abrir-menu { color: var(--texto); margin-left: -8px; }
 .solo-chico { display: none; }
 @media (max-width: 639px) {
@@ -109,7 +101,6 @@ dialog.menu[open] { display: flex; flex-direction: column; gap: 12px; padding: 1
 .fichas { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .fichas a { display: grid; gap: 10px; justify-items: start; padding: 14px 12px 12px; border-radius: 12px; background: var(--sup); box-shadow: 0 1px 3px rgb(0 0 0 / .07); color: var(--texto); font-weight: 700; font-size: 15px; text-decoration: none; transition: box-shadow .15s; } .fichas a:hover { box-shadow: 0 3px 12px rgb(0 0 0 / .12); }
 .fichas span { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--celeste); color: var(--azul); } .fichas [aria-current] { color: var(--azul); } .fichas [aria-current] span { background: var(--azul); color: #fff; }
 
-/* ── Tarjetas ── */
 .caja { background: var(--sup); border: 1px solid var(--borde); border-radius: var(--radio); padding: 16px; margin-bottom: 14px; }
 @media (max-width: 640px) { .caja { border-radius: 0; border-inline: 0; } }
 .caja > h2, .titulo { font-size: 17px; font-weight: 800; } .titulo-pag { font-size: 23px; font-weight: 800; letter-spacing: -.02em; margin: 2px 16px 14px; } @media (min-width: 641px) { .titulo-pag { margin-inline: 2px; } }
@@ -120,7 +111,6 @@ dialog.menu[open] { display: flex; flex-direction: column; gap: 12px; padding: 1
 .sub { font-size: 13px; color: var(--texto2); }
 .chapa { display: inline-flex; align-items: center; height: 19px; font-size: 11px; font-weight: 700; line-height: 1; padding: 1px 6px 0; border-radius: 4px; background: var(--gris); color: #444; white-space: nowrap; flex: none; }
 .chapa.a { background: var(--azul); color: #fff; } .chapa.c { background: var(--celeste); color: var(--azul-osc); } .chapa.v { background: var(--verde); color: #fff; } .chapa.m { background: var(--ambar); color: var(--ambar-t); } .chapa.r { background: var(--rojo-suave); color: #991b1b; }
-/* Nombre y etiquetas en una línea. Si no entran, bajan TODAS las etiquetas juntas, nunca una sola. */
 .quien { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; min-width: 0; line-height: 1.35; } .quien > .nombre { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .etiquetas { display: inline-flex; gap: 4px; flex: none; }
 .dato { font-size: 13px; color: var(--texto2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .dato b { color: var(--verde); font-weight: 700; }
 .estrellas { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 700; white-space: nowrap; } .estrellas .e { position: relative; display: inline-block; font-size: 15px; letter-spacing: 1px; line-height: 1; color: #d4d9df; } .estrellas .e i { position: absolute; inset: 0 auto 0 0; overflow: hidden; color: var(--estrella); font-style: normal; white-space: nowrap; } .estrellas small { font-weight: 500; color: var(--texto2); }
@@ -131,7 +121,6 @@ dialog.menu[open] { display: flex; flex-direction: column; gap: 12px; padding: 1
 .cargando { height: 220px; border-radius: var(--radio); margin-bottom: 14px; background: linear-gradient(100deg, #e9edf1 40%, #f5f7f9 50%, #e9edf1 60%) 0 0/200% 100%; animation: brillo 1.3s linear infinite; } @keyframes brillo { to { background-position: -200% 0; } }
 .pestanas { display: flex; border-bottom: 1px solid var(--borde); margin: 16px -16px -16px; padding: 0 8px; overflow-x: auto; scrollbar-width: none; } .pestanas button { padding: 13px 12px; font-weight: 700; color: var(--texto2); border-bottom: 3px solid transparent; white-space: nowrap; } .pestanas [aria-selected=true] { color: var(--azul-osc); border-color: var(--azul); }
 
-/* ── Publicación ── */
 .pub .txt { margin: 11px 0; white-space: pre-line; overflow-wrap: anywhere; text-wrap: pretty; } .pub .tit { font-size: 16px; font-weight: 800; margin-top: 12px; text-wrap: balance; overflow-wrap: anywhere; } .pub .tit + .txt { margin-top: 3px; } .pub .redondo { width: 36px; margin-right: -8px; }
 .fotos { display: grid; gap: 4px; margin: 11px -16px 0; grid-template-columns: 1fr 1fr; } .fotos:has(> :only-child) { grid-template-columns: 1fr; } .fotos img { width: 100%; aspect-ratio: 1; object-fit: cover; } .fotos > :only-child { aspect-ratio: auto; max-height: 520px; object-fit: contain; background: var(--gris); }
 .prods { display: flex; gap: 12px; overflow-x: auto; margin: 12px -16px 0; padding: 2px 16px 4px; scroll-snap-type: x proximity; scroll-padding: 16px; scrollbar-width: thin; }
@@ -140,7 +129,6 @@ dialog.menu[open] { display: flex; flex-direction: column; gap: 12px; padding: 1
 .prod .img, .img { position: relative; display: block; aspect-ratio: 1; background: var(--gris); overflow: hidden; } .img img { width: 100%; height: 100%; object-fit: cover; }
 .sin-stock::after { content: 'Sin stock'; position: absolute; inset: 0; display: grid; place-items: center; background: rgb(10 14 20 / .58); color: #fff; font-weight: 800; font-size: 18px; letter-spacing: .01em; }
 .prod .inf { padding: 10px 11px 12px; display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 0; } .prod .n { font-size: 14px; font-weight: 600; line-height: 1.3; } .prod .btn { margin-top: auto; }
-/* Un solo renglón: ajustarNombres() achica la letra hasta que el nombre entra. */
 .un { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-wrap: nowrap !important; }
 .precio { font-size: 18px; font-weight: 800; color: var(--azul); font-variant-numeric: tabular-nums; } .precio s { font-size: 13px; font-weight: 500; color: var(--texto2); margin-right: 5px; } .off { font-size: 12px; font-weight: 800; color: var(--verde-osc); }
 .combo-pie { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding: 7px 8px 7px 12px; background: var(--gris); border-radius: 10px; } .combo-pie > div { min-width: 0; flex: 1; line-height: 1.3; } .combo-pie b { font-size: 14px; } .combo-pie .precio { font-size: 16px; } .combo-pie .btn { min-height: 36px; padding: 6px 16px; font-size: 14px; flex: none; }
@@ -148,7 +136,6 @@ dialog.menu[open] { display: flex; flex-direction: column; gap: 12px; padding: 1
 .redactar { display: flex; gap: 11px; align-items: center; width: 100%; text-align: left; } .redactar span:last-child { flex: 1; background: var(--gris); border-radius: 8px; padding: 11px 16px; color: var(--texto2); }
 .miniaturas { display: flex; gap: 8px; flex-wrap: wrap; } .miniaturas > div { position: relative; } .miniaturas img { width: 74px; height: 74px; object-fit: cover; border-radius: 10px; } .miniaturas button { position: absolute; top: -6px; right: -6px; width: 26px; height: 26px; border-radius: 50%; background: var(--azul); color: #fff; font-weight: 800; line-height: 1; }
 
-/* ── Panel de compra ── */
 .galeria { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 8px; scrollbar-width: none; flex: 0 0 42%; max-width: 210px; border-radius: 8px; align-self: flex-start; } .galeria img { flex: 0 0 100%; aspect-ratio: 1; object-fit: cover; scroll-snap-align: center; border-radius: 8px; background: var(--gris); }
 .ficha-n { font-size: 18px; margin-bottom: 10px; } .ficha { display: flex; gap: 14px; } .ficha h3 { font-size: 17px; } .ficha ul { margin: 8px 0 0; padding-left: 18px; font-size: 13.5px; color: var(--texto2); } .ficha .precio { font-size: 22px; } .ficha ul:first-child { margin-top: 0; }
 .opciones { margin-top: 16px; } .ops { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 7px; } .ops button { min-width: 46px; min-height: 42px; padding: 0 13px; border: 1.5px solid var(--borde); border-radius: 6px; font-weight: 600; background: var(--sup); } .ops [aria-pressed=true] { border-color: var(--azul); background: var(--azul); color: #fff; }
@@ -160,7 +147,6 @@ dialog.menu[open] { display: flex; flex-direction: column; gap: 12px; padding: 1
 .calif { display: flex; gap: 4px; justify-content: center; margin: 14px 0; } .calif button { font-size: 38px; line-height: 1; color: #d4d9df; width: 50px; height: 50px; } .calif .on { color: var(--estrella); }
 .lista > * + * { border-top: 1px solid var(--borde); } .lista > * { padding: 13px 0; } .lista > :first-child { padding-top: 4px; } .lista > :last-child { padding-bottom: 0; }
 
-/* ── Registro ── */
 .hoja-registro { max-width: 470px; margin: 0 auto; padding: 22px 16px 60px; } .hoja-registro h1 { font-size: 26px; letter-spacing: -.02em; margin: 18px 0 6px; } .hoja-registro .caja { border-radius: var(--radio); border-inline: 1px solid var(--borde); margin-top: 18px; padding: 20px; }
 .o { display: flex; align-items: center; gap: 12px; color: var(--texto2); font-size: 13px; margin: 16px 0; } .o::before, .o::after { content: ''; flex: 1; height: 1px; background: var(--borde); }
 @media (prefers-reduced-motion: reduce) { *, ::before { animation-duration: .01ms !important; transition: none !important; scroll-behavior: auto !important; } }
@@ -181,13 +167,11 @@ a:has(> .avatar) { text-decoration: none; }
 button.menu-yo { width: 100%; text-align: left; }
 .nota-zona { margin: -4px 16px 12px; } @media (min-width: 641px) { .nota-zona { margin-inline: 2px; } }
 @media (max-width: 400px) { .filtros button { padding: 0 10px; font-size: 13px; } .filtros { gap: 6px; } }
-/* 🔧 NUEVO: en pantallas angostas, los 3 botones reparten el ancho en vez de deslizar */
 @media (max-width: 640px) {
   .filtros { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; overflow-x: visible; }
   .filtros button { white-space: normal; text-align: center; line-height: 1.15; padding: 6px 4px; font-size: 12.5px; min-height: 46px; display: flex; align-items: center; justify-content: center; }
 }
 
-/* ── Portada Wayshop: solo para quien no inició sesión, arriba del feed de inicio ── */
 .ws-portada { display: block; width: 100%; padding: 0; container-type: inline-size; text-align: left; margin-bottom: 16px; }
 @media (max-width: 640px) { .ws-portada { width: calc(100% - 32px); margin-inline: 16px; } }
 .ws-portada:focus-visible { outline: 3px solid var(--azul); outline-offset: 2px; }
