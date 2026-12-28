@@ -1,4 +1,3 @@
-// Funciones compartidas por registro.html, redsocial.html y moderacion.html
 window.RED = (() => {
   const C = window.RED_CONFIG;
   const $ = (s, r = document) => r.querySelector(s);
@@ -25,9 +24,6 @@ window.RED = (() => {
   const avatar = (p, clase = '') => (imagen(p.foto) ? `<img class="avatar ${clase}" src="${imagen(p.foto)}" alt="" loading="lazy">` : `<span class="avatar ${clase}" aria-hidden="true">${ico('persona')}</span>`);
   const estrellas = (n, cant) => (cant ? `<span class="estrellas" role="img" aria-label="${String(n).replace('.', ',')} de 5 estrellas, ${cant} opiniones"><span class="e">★★★★★<i style="width:${n / 5 * 100}%">★★★★★</i></span>${String(n).replace('.', ',')}<small>(${cant})</small></span>` : '<span class="sub">Sin calificaciones todavía</span>');
 
-  // ── Avisos: siempre en primer plano ──────────────────────────
-  // showModal() y showPopover() dibujan en la capa superior del navegador,
-  // por encima de cualquier otra cosa, incluso de otro panel abierto.
   function abrirDialogo(clase, html, { alCerrar, etiqueta } = {}) {
     const d = document.createElement('dialog');
     d.className = clase; d.innerHTML = html; if (etiqueta) d.setAttribute('aria-label', etiqueta);
@@ -50,7 +46,6 @@ window.RED = (() => {
     clearTimeout(reloj); reloj = setTimeout(() => { try { x.hidePopover(); } catch (_) {} }, 3600);
   }
 
-  // ── Servidor ─────────────────────────────────────────────────
   const auth = { usuario: null, listo: null };
   async function api(metodo, ruta, datos, crudo, cabeceras) {
     const headers = { ...(cabeceras || {}) }; let body;
@@ -64,7 +59,6 @@ window.RED = (() => {
     return j;
   }
 
-  // ── Sesión ───────────────────────────────────────────────────
   const cargar = src => new Promise((ok, mal) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => mal(new Error('No se pudo cargar ' + src)); document.head.append(s); });
   const ERRORES = { 'auth/email-already-in-use': 'Ese correo ya tiene una cuenta. Iniciá sesión.', 'auth/invalid-email': 'Revisá el correo electrónico.', 'auth/weak-password': 'La contraseña tiene que tener al menos 8 caracteres.', 'auth/invalid-credential': 'El correo o la contraseña no coinciden.', 'auth/wrong-password': 'El correo o la contraseña no coinciden.', 'auth/user-not-found': 'El correo o la contraseña no coinciden.', 'auth/too-many-requests': 'Demasiados intentos. Esperá unos minutos.', 'auth/popup-closed-by-user': '', 'auth/cancelled-popup-request': '', 'auth/requires-recent-login': 'Por seguridad, cerrá sesión, volvé a entrar y repetí el cambio.', 'auth/network-request-failed': 'No pudimos conectarnos. Revisá tu conexión.', 'auth/popup-blocked': 'El navegador bloqueó la ventana de Google. Habilitala y probá de nuevo.' };
   const claro = async fn => { try { return await fn(); } catch (e) { if (e.code in ERRORES) throw Object.assign(new Error(ERRORES[e.code]), { callar: !ERRORES[e.code] }); throw e; } };
@@ -90,7 +84,6 @@ window.RED = (() => {
   }
   auth.listo = iniciar();
 
-  // ── Fotos: se achican antes de subir (y se pierde la ubicación GPS) ──
   async function subirFoto(archivo, max = 1280, perfil = '') {
     if (!/^image\//.test(archivo.type)) throw new Error('Elegí una imagen');
     let mapa; try { mapa = await createImageBitmap(archivo); } catch (_) { throw new Error('No pudimos leer esa imagen. Probá con JPG o PNG.'); }
@@ -102,7 +95,6 @@ window.RED = (() => {
     return (await api('POST', '/fotos' + (perfil ? '?perfil=' + perfil : ''), null, blob)).url;
   }
 
-  // ── Provincia y ciudad de una lista ──────────────────────────
   const PROVINCIAS = ['Buenos Aires', 'Ciudad Autónoma de Buenos Aires', 'Catamarca', 'Chaco', 'Chubut', 'Córdoba', 'Corrientes', 'Entre Ríos', 'Formosa', 'Jujuy', 'La Pampa', 'La Rioja', 'Mendoza', 'Misiones', 'Neuquén', 'Río Negro', 'Salta', 'San Juan', 'San Luis', 'Santa Cruz', 'Santa Fe', 'Santiago del Estero', 'Tierra del Fuego', 'Tucumán'];
   const DATOS = [['nombre', 'Nombre', 'given-name', 'Juan'], ['apellido', 'Apellido', 'family-name', 'Pérez'], ['whatsapp', 'Teléfono de WhatsApp', 'tel-national', 'Ej: 291 4991124'], ['direccion', 'Dirección principal', 'street-address', 'Calle, número, piso'], ['direccionAlternativa', 'Dirección alternativa', 'off', 'Referencia o segunda opción'], ['codigoPostal', 'Código postal', 'postal-code', 'Ej: 8000']];
   const provinciaLista = p => PROVINCIAS.find(x => x === p) || (/aut[oó]noma/i.test(p || '') ? PROVINCIAS[1] : /fuego/i.test(p || '') ? 'Tierra del Fuego' : p || '');
