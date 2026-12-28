@@ -21,7 +21,7 @@ Plataforma aparte, conectada a los vendedores, precios, stock, combos, sociedade
 | `src/catalogo_tienda.js` | Lee los productos de `tienda.html` sin ejecutarlo y sin copiar el costo. Lo usan el servidor y el importador |
 | `src/demo.js`, `src/demo_datos.js` | Datos inventados de la demostración y de las pruebas |
 | `herramientas/importar-catalogo.html` | Arma `catalogo.json` a partir de `tienda.html` |
-| `pruebas/servidor.test.js` | 54 pruebas del servidor: `npm test` |
+| `pruebas/servidor.test.js` | 55 pruebas del servidor: `npm test` |
 | `herramientas/unificar.mjs` | Renueva la demostración que va dentro de `redsocial.html`. Se corre con `npm run unico` cada vez que cambia algo en `src/` |
 | `unico/redsocialworker.js` | El Worker en un solo archivo, por si se pega a mano en Cloudflare. Se genera con `npm run unico` |
 | `PROMPT_DESARROLLADOR.md` | Pedido completo para conectar `perfil.html`, con diagnóstico previo |
@@ -80,7 +80,7 @@ Estas reglas se cumplen en el servidor, no solo en la pantalla.
 - **Productos de Revende Ways:** como `tienda.html`, sin carrito. Se elige la variante, se registra el pedido en Revende Ways (aparece en el panel y en las ganancias del vendedor) y se abre el WhatsApp del vendedor. Con "Seleccionar" se compran varios de la misma publicación en un solo pedido.
 - **Productos propios** (de cualquier usuario de Wayshop): vista previa con fotos, características y variantes. "Comprar por WhatsApp" abre el chat de quien publicó con un mensaje armado: solo el nombre de quien compra, los productos, la variante, la cantidad, el total y el enlace. El número nunca se muestra en la página.
 - **Solo en la misma ciudad:** se compra únicamente a vendedores de la ciudad que la persona tiene en su perfil (o en el domicilio de entrega). Vale para productos propios y de Revende Ways, y lo controla el servidor.
-- **Tiempo o Cantidad:** al publicar se elige "Siempre disponible", una cantidad de días (1 a 90) o de unidades (1 a 10.000). La publicación muestra el contador (el de tiempo se actualiza cada 30 minutos), cada compra descuenta unidades y, al terminar, la publicación pasa a "Finalizada" en todos lados, también en Guardados.
+- **Tiempo o Cantidad:** al publicar se elige "Siempre disponible", una cantidad de días (1 a 90) o de unidades (1 a 10.000). La publicación muestra el contador (el de tiempo se actualiza cada 30 minutos), cada compra reserva sus unidades de forma atómica (la última unidad no se vende dos veces; si el pedido no sale, vuelven) y, al terminar, la publicación pasa a "Finalizada" en todos lados, también en Guardados.
 - **Publicaciones al día:** el precio, el stock, el nombre, la foto y las características de los productos de Revende Ways se leen en el momento; los cambios se ven en menos de 1 minuto.
 
 ## Cómo busca
