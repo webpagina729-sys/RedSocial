@@ -21,7 +21,7 @@ Plataforma aparte, conectada a los vendedores, precios, stock, combos, sociedade
 | `src/catalogo_tienda.js` | Lee los productos de `tienda.html` sin ejecutarlo y sin copiar el costo. Lo usan el servidor y el importador |
 | `src/demo.js`, `src/demo_datos.js` | Datos inventados de la demostración y de las pruebas |
 | `herramientas/importar-catalogo.html` | Arma `catalogo.json` a partir de `tienda.html` |
-| `pruebas/servidor.test.js` | 53 pruebas del servidor: `npm test` |
+| `pruebas/servidor.test.js` | 54 pruebas del servidor: `npm test` |
 | `herramientas/unificar.mjs` | Renueva la demostración que va dentro de `redsocial.html`. Se corre con `npm run unico` cada vez que cambia algo en `src/` |
 | `unico/redsocialworker.js` | El Worker en un solo archivo, por si se pega a mano en Cloudflare. Se genera con `npm run unico` |
 | `PROMPT_DESARROLLADOR.md` | Pedido completo para conectar `perfil.html`, con diagnóstico previo |
@@ -60,7 +60,7 @@ No abras la red al público hasta terminar las etapas 1 a 3 de `PLAN_INTEGRACION
 ## Qué lee y qué escribe
 
 - **Solo lee:** `usuarios`, sus combos, sociedades, stock, variantes y tiendas inhabilitadas, más el catálogo y los precios en vivo.
-- **Escribe en colecciones nuevas:** `usuarioswayshop` (clientes; antes `clientesRed`, que se sigue leyendo para no perder cuentas viejas), `vinculosRed`, `perfilesPublicos`, `publicaciones`, `pedidosRed`, `clavesRed`, `calificaciones`, `interesesCliente`, `denuncias`, `limitesRed`, `indicesRed`, `interaccionesRed`, `meGustaRed`, `comentariosRed`, `denunciasComentario`, `guardadosRed`, `consultasRed`, `notificacionesRed`, `avisosRed`, `afinidadRed`, `meGustaObjRed`, `contadoresRed`, `meGustaComRed`. En `perfilesPublicos` suma `estetica` (nombre y colores del catálogo) y `tiendasOcultas`.
+- **Escribe en colecciones nuevas:** `usuarioswayshop` (clientes; antes `clientesRed`, que se sigue leyendo para no perder cuentas viejas), `vinculosRed`, `perfilesPublicos`, `publicaciones`, `pedidosRed`, `clavesRed`, `calificaciones`, `interesesCliente`, `denuncias`, `limitesRed`, `indicesRed`, `interaccionesRed`, `meGustaRed`, `comentariosRed`, `denunciasComentario`, `guardadosRed`, `consultasRed`, `notificacionesRed`, `avisosRed`, `afinidadRed`, `meGustaObjRed`, `contadoresRed`, `meGustaComRed`, `favoritosRed`, `comentariosPerfilRed`, `denunciasPerfil`. En `perfilesPublicos` suma `estetica` (nombre y colores del catálogo) y `tiendasOcultas`.
 - **Los pedidos** los guarda `workerwebcliente`, igual que los de `tienda.html`.
 - **El navegador nunca recibe** precio mayorista, margen, código de vendedor, correo, CUIT ni dirección de otra persona. El WhatsApp del vendedor aparece recién al confirmar una compra.
 
@@ -79,6 +79,8 @@ Estas reglas se cumplen en el servidor, no solo en la pantalla.
 
 - **Productos de Revende Ways:** como `tienda.html`, sin carrito. Se elige la variante, se registra el pedido en Revende Ways (aparece en el panel y en las ganancias del vendedor) y se abre el WhatsApp del vendedor. Con "Seleccionar" se compran varios de la misma publicación en un solo pedido.
 - **Productos propios** (de cualquier usuario de Wayshop): vista previa con fotos, características y variantes. "Comprar por WhatsApp" abre el chat de quien publicó con un mensaje armado: solo el nombre de quien compra, los productos, la variante, la cantidad, el total y el enlace. El número nunca se muestra en la página.
+- **Solo en la misma ciudad:** se compra únicamente a vendedores de la ciudad que la persona tiene en su perfil (o en el domicilio de entrega). Vale para productos propios y de Revende Ways, y lo controla el servidor.
+- **Tiempo o Cantidad:** al publicar se elige "Siempre disponible", una cantidad de días (1 a 90) o de unidades (1 a 10.000). La publicación muestra el contador (el de tiempo se actualiza cada 30 minutos), cada compra descuenta unidades y, al terminar, la publicación pasa a "Finalizada" en todos lados, también en Guardados.
 - **Publicaciones al día:** el precio, el stock, el nombre, la foto y las características de los productos de Revende Ways se leen en el momento; los cambios se ven en menos de 1 minuto.
 
 ## Cómo busca
@@ -91,13 +93,16 @@ Estas reglas se cumplen en el servidor, no solo en la pantalla.
 La cinta de navegación (Inicio, Perfil, Feed y Notificaciones) queda siempre visible debajo del encabezado.
 
 - **Inicio (para vos):** primero las publicaciones de quienes la persona sigue con me gusta, guardados, compartidos, comentarios o consultas; sin olvidar lo nuevo. Arriba, "Vendedores para vos" con fotos de su catálogo, según sus intereses y su zona.
-- **Feed (Más recientes):** lo último que publicaron quienes venden, dentro del rango que elige la persona: Mi ciudad, 10, 25, 50 o 100 km, o Todo el país. El rango se recuerda en ese navegador.
+- **¿Cómo vas a usar Wayshop hoy?** (arriba del Inicio): Cliente muestra lo que se vende, Vendedor muestra las consultas de clientes y Todo muestra todo. Se guarda en la cuenta (`POST /cuenta/uso`).
+- **Feed de emprendedores:** en Mi ciudad, lo más nuevo; al ampliar la distancia (hasta Todo el país), primero lo de más interacción con sus clientes. Lo de la ciudad de la persona siempre entra. Arriba, el ranking "Mejores emprendedores" del rango (`GET /ranking`) y "Contá tu experiencia" (publicación tipo `experiencia`, con foto, me gusta y comentarios). El rango se recuerda en ese navegador.
 - **Notificaciones:** me gusta (a publicaciones, tienda y foto), comentarios, compartidos y consultas por WhatsApp, con foto, nombre y apellido de quien lo hizo. Un me gusta o un compartido avisa una sola vez por persona.
-- **Cliente o Vendedor:** cada cuenta lo elige en "Mis datos"; solo clasifica para buscar mejor. Todos pueden comprar y vender.
+- **Etiqueta Cliente / Vendedor:** solo en publicaciones (Cliente en consultas, Vendedor en ventas, Experiencia en el feed).
+- **Perfiles:** menú "…" en globo. De otra persona: Compartir perfil, Marcar como favorito (se ve en Guardados), Dejar un comentario (pestaña Comentarios, avisa en la campana), Ver catálogo, Copiar enlace, Denunciar y Bloquear. En el propio: Compartir, Copiar enlace, Cambiar foto, Panel de gestión, Ver mi catálogo y Cerrar sesión. "Mis publicaciones": todo el historial en grilla de 6 en 6, por más recientes o más antiguas.
+- **Estética:** se configura en Perfil > Catálogo (cortina "Configurar estética") y se aplica al catálogo y a las publicaciones de esa persona.
 - **Catálogo del vendedor (`#/catalogo/ID`, para compartir `/c/ID`):** todos sus productos publicados, con su marca y sus colores ("Configurar estética" en Perfil > Catálogo y en el Panel de gestión). Si no elige colores, usa los de Wayshop.
 - **Panel de gestión (`#/panel`):** números de sus publicaciones y accesos rápidos; a quien vende con Revende Ways le suma el acceso a su panel de Revende Ways.
 - **Consultas:** al publicar una consulta, se avisa a vendedores cuyos productos coinciden (hasta 15 por consulta, primero los más cercanos, y hasta 30 avisos por vendedor por día).
-- **Comentarios:** me gusta y "Responder", que etiqueta a quien escribió; las dos cosas notifican.
+- **Comentarios:** hasta 300 caracteres; la caja crece con el texto y, publicado, se ve en 2 renglones con "ver más". Tienen me gusta y "Responder", que etiqueta a quien escribió; las dos cosas notifican.
 - **Tiendas de Revende Ways:** cada vendedor puede ocultarlas o mostrarlas en su perfil.
 - **Seguir:** botón al lado del nombre en publicaciones, perfiles, tiendas y catálogos. Cuenta seguidores y seguidos, avisa y ordena primero el inicio de quien sigue (`seguidoresRed`).
 - **Me gusta del perfil y del catálogo:** comparten el mismo contador; la foto de perfil tiene el suyo (compartido con la tienda).
