@@ -812,3 +812,20 @@ test('tiempo o cantidad disponible, solo misma ciudad, favoritos, comentarios de
   assert.ok(rk.ranking.length > 0 && rk.ranking.every(z => z.perfil.id && z.publicaciones >= 1));
   for (let i = 1; i < rk.ranking.length; i++) assert.ok(rk.ranking[i - 1].puntos >= rk.ranking[i].puntos);
 });
+test('cantidad disponible: la última unidad no se vende dos veces y un pedido rechazado devuelve las unidades', async () => {
+  const x = armar(); await conCliente(x); await conCliente(x, 'cli_dos'); await conCliente(x, 'cli_tres');
+  const r = await x.api('POST', '/publicaciones', { uid: 'cli_ana', body: { tipo: 'venta', titulo: 'Única', texto: 'x', productos: [propio({ variantes: null })], disponible: { modo: 'cantidad', cantidad: 1 } } });
+  assert.equal(r.s, 200, r.error); const pid = r.publicacion.propios[0].pid;
+  const [a, b] = await Promise.all(['cli_dos', 'cli_tres'].map(uid => x.api('POST', '/consultar', { uid, body: { publicacion: r.publicacion.id, items: [{ pid }] } })));
+  assert.deepEqual([a.s, b.s].sort(), [200, 409], JSON.stringify([a.error, b.error]));
+  assert.equal((await x.bd.leer('publicaciones/' + r.publicacion.id)).quedan, 0);
+  const v = await x.api('POST', '/publicaciones', { uid: 'ven_lucia', body: { como: 'vendedor', tipo: 'productos', tienda: 'calzados', productos: [{ cat: 'calzados', id: 1 }], texto: 'x', disponible: { modo: 'cantidad', cantidad: 2 } } });
+  assert.equal(v.s, 200, v.error);
+  const real = x.deps.registrarPedido;
+  x.deps.registrarPedido = async () => ({ ok: false, error: 'El precio no coincide' });
+  assert.equal((await x.api('POST', '/comprar', { uid: 'cli_ana', body: compra({ publicacion: v.publicacion.id }) })).s, 409);
+  assert.equal((await x.bd.leer('publicaciones/' + v.publicacion.id)).quedan, 2);
+  x.deps.registrarPedido = real;
+  const ok = await x.api('POST', '/comprar', { uid: 'cli_ana', body: compra({ publicacion: v.publicacion.id }) }); assert.equal(ok.s, 200, ok.error);
+  assert.equal((await x.bd.leer('publicaciones/' + v.publicacion.id)).quedan, 1);
+});
