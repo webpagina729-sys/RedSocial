@@ -21,7 +21,7 @@ Plataforma aparte, conectada a los vendedores, precios, stock, combos, sociedade
 | `src/catalogo_tienda.js` | Lee los productos de `tienda.html` sin ejecutarlo y sin copiar el costo. Lo usan el servidor y el importador |
 | `src/demo.js`, `src/demo_datos.js` | Datos inventados de la demostración y de las pruebas |
 | `herramientas/importar-catalogo.html` | Arma `catalogo.json` a partir de `tienda.html` |
-| `pruebas/servidor.test.js` | 52 pruebas del servidor: `npm test` |
+| `pruebas/servidor.test.js` | 53 pruebas del servidor: `npm test` |
 | `herramientas/unificar.mjs` | Renueva la demostración que va dentro de `redsocial.html`. Se corre con `npm run unico` cada vez que cambia algo en `src/` |
 | `unico/redsocialworker.js` | El Worker en un solo archivo, por si se pega a mano en Cloudflare. Se genera con `npm run unico` |
 | `PROMPT_DESARROLLADOR.md` | Pedido completo para conectar `perfil.html`, con diagnóstico previo |
@@ -99,6 +99,10 @@ La cinta de navegación (Inicio, Perfil, Feed y Notificaciones) queda siempre vi
 - **Consultas:** al publicar una consulta, se avisa a vendedores cuyos productos coinciden (hasta 15 por consulta, primero los más cercanos, y hasta 30 avisos por vendedor por día).
 - **Comentarios:** me gusta y "Responder", que etiqueta a quien escribió; las dos cosas notifican.
 - **Tiendas de Revende Ways:** cada vendedor puede ocultarlas o mostrarlas en su perfil.
+- **Seguir:** botón al lado del nombre en publicaciones, perfiles, tiendas y catálogos. Cuenta seguidores y seguidos, avisa y ordena primero el inicio de quien sigue (`seguidoresRed`).
+- **Me gusta del perfil y del catálogo:** comparten el mismo contador; la foto de perfil tiene el suyo (compartido con la tienda).
+- **"Ver catálogo completo del vendedor":** solo en publicaciones. Ofrece el catálogo de productos propios y las tiendas de Revende Ways de esa persona (`/perfil/:id/catalogos`).
+- **Pedidos:** llegan a `workerwebcliente /pedido` con los mismos datos que `tienda.html`. Pendiente del lado de `workerwebcliente`: usar `X-Cliente-IP` cuando `X-RedSocial-Key` coincide con `CLAVE_RED_SOCIAL`, para que el límite de 15 pedidos cada 10 minutos sea por cliente y no para toda la red.
 - **Hasta 4 fotos por producto.** En la publicación se ven en grilla: 1 cuadrada, 2 lado a lado, 3 con la última a lo ancho y 4 en cuadrícula.
 - **Mi ciudad (ruta vieja `zona=ciudad`):** una vez ordena por interacción y la siguiente, al azar. Cada persona suma una vez por publicación: 1 punto por abrir un producto o combo y 5 por comprar.
 - **Vendedor más cercano (ruta vieja `zona=cercanos`):** publicaciones de vendedores, de la más cerca a la más lejos. Usa la ubicación del teléfono si la persona la permite (no se guarda) o su domicilio. Del vendedor usa el `direccion` de su perfil o, si lo elige al publicar, la de su teléfono. Las coordenadas se guardan redondeadas a 1 km y nunca se muestran.
