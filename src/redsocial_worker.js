@@ -537,6 +537,10 @@ function crearApp(deps) {
       estado: pub.estado, autor: tarjeta(autor, desde) || { id: '', nombre: 'Usuario', apellido: '', tipo: 'cliente' },
       titulo: pub.titulo || '', meGusta: Math.max(0, num(pub.meGusta)), comentarios: Math.max(0, num(pub.comentarios)) };
     { const disp = disponiblePublico(pub); if (disp) salida.disponible = disp; }
+    if (Array.isArray(pub.ultimosMG) && pub.ultimosMG.length && num(pub.meGusta) > 0) {
+      const l = []; for (const id of pub.ultimosMG.slice(0, 3)) { const x = await perfilPorId(id); if (x) l.push({ id: x.id, nombre: x.nombre, apellido: x.apellido || '', foto: x.foto || '' }); }
+      if (l.length) salida.ultimosMG = l;
+    }
     { const col = autor && autor.estetica && autor.estetica.colores; if (col && Object.keys(col).length) salida.colores = col; }
     if (pub.tipo === 'venta') { salida.propios = (pub.propios || []).map(propioPublico); return salida; }
     if (pub.autorTipo !== 'vendedor') return salida;
@@ -580,7 +584,7 @@ function crearApp(deps) {
     const visibles = lista.filter(p => !(bloqueados || []).includes(p.autorId));
     const ini = Math.max(0, num(pag)), fin = ini + tam;
     const tanda = visibles.slice(ini, fin);
-    await Promise.all([contexto(), inhabilitadas(''), precargar(tanda.filter(p => p.autorTipo === 'vendedor').map(p => p.uid), tanda.map(p => p.autorId))]);
+    await Promise.all([contexto(), inhabilitadas(''), precargar(tanda.filter(p => p.autorTipo === 'vendedor').map(p => p.uid), tanda.flatMap(p => [p.autorId, ...(Array.isArray(p.ultimosMG) ? p.ultimosMG : [])]))]);
     const items = await Promise.all(tanda.map(p => hidratar(p, desde)));
     return { publicaciones: items, siguiente: fin < visibles.length ? fin : null };
   }
@@ -863,10 +867,12 @@ function crearApp(deps) {
     if (n.length < 2) return { productos: [], siguienteProductos: null, sociedades: [], publicaciones: [], vendedores: [], siguiente: null };
     const v = await miembro(req), primera = !num(q.get('desde'));
     const cats = new Set(ts.map(categoriaDePalabra).filter(Boolean));
-    const l = !ts.length ? [] : (await recientes()).map(p => {
+    const soloNum = texto.replace(/[$.\s]/g, ''), precioBuscado = /^\d{3,9}$/.test(soloNum) ? num(soloNum) : 0;
+    const l = !ts.length && !precioBuscado ? [] : (await recientes()).map(p => {
       const palabras = tokens([p.titulo, p.texto, ...(p.productos || []).map(x => x.nombre), ...(p.propios || []).flatMap(x => [x.nombre, ...(x.caracteristicas || [])]), p.combo && p.combo.nombre, p.promocion && p.promocion.nombre].join(' '));
       let pts = 0;
       for (const t of ts) pts += 3 * Math.max(0, ...palabras.map(x => parecidas(t, x)));
+      if (precioBuscado) { const ps = [...(p.productos || []), ...(p.propios || [])].map(x => num(x.precio)).concat(p.combo ? [num(p.combo.precio)] : []).filter(Boolean); if (ps.some(x => Math.abs(x - precioBuscado) <= precioBuscado * 0.1)) pts += 4; }
       if ((p.productos || []).some(x => cats.has(x.cat) || (x.cat === 'belleza_perfume' && cats.has('perfumes')))) pts += 2;
       return { p, pts };
     }).filter(x => x.pts > 0).sort((a, b) => b.pts - a.pts || (a.p.id < b.p.id ? -1 : 1)).map(x => x.p);
@@ -877,7 +883,11 @@ function crearApp(deps) {
     const palabras = n.split(' ');
     const vend = activos.filter(p => { const c = clave(p.nombre + ' ' + p.apellido); return c.includes(n) || palabras.every(w => c.split(' ').some(x => x.startsWith(w) || parecidas(w, x) >= 0.7)); });
     const fs = filtrarSociedades(socs, texto);
-    return { ...r, productos: prod.productos, siguienteProductos: prod.siguiente, sociedades: fs.l.slice(0, 5).map(sociedadPublica), faltanNumeros: fs.faltanNumeros, vendedores: vend.slice(0, 6).map(p => tarjeta(p, v.lugar)) };
+    const coincide = p => { const c = clave(p.nombre + ' ' + (p.apellido || '')); return c.includes(n) || palabras.every(w => c.split(' ').some(x => x.startsWith(w) || parecidas(w, x) >= 0.7)); };
+    const yaVend = new Set(vend.map(p => p.id));
+    const clientes = (await clientesActivos()).filter(p => !yaVend.has(p.id) && !v.bloqueados.includes(p.id) && coincide(p));
+    return { ...r, productos: prod.productos, siguienteProductos: prod.siguiente, sociedades: fs.l.slice(0, 5).map(sociedadPublica), faltanNumeros: fs.faltanNumeros, vendedores: vend.slice(0, 6).map(p => tarjeta(p, v.lugar)),
+      personas: [...vend, ...clientes].slice(0, 12).map(p => tarjeta(p, v.lugar)) };
   });
   ruta('GET', '/publicacion/:id', async ({ req, p }) => {
     const v = await visitante(req);
@@ -886,6 +896,8 @@ function crearApp(deps) {
     return { publicacion: await hidratar(pub, v.lugar) };
   });
 
+  const clientesActivos = () => memo.usar('clientesPub', MIN, async () =>
+    (await bd.consultar('perfilesPublicos', { donde: { tipo: 'cliente' }, limite: 500 })).map(d => ({ id: d.id, ...d.datos })).filter(p => p.activo !== false && p.nombre));
   const vendedoresActivos = () => memo.usar('vendedores', MIN, async () => {
     const [a, b] = await Promise.all([bd.consultar('perfilesPublicos', { donde: { tipo: 'vendedor', activo: true }, limite: 500 }),
       bd.consultar('perfilesPublicos', { donde: { tipo: 'cliente', rol: 'vendedor', activo: true }, limite: 500 })]);
@@ -1010,7 +1022,16 @@ function crearApp(deps) {
     const objs = [objetoPerfil(pf), objetoFoto(pf)].filter(Boolean), quien = await perfilDeVisitante(v);
     const [cuentas, mios] = await Promise.all([bd.leerVarios(objs.map(o => 'contadoresRed/' + o)), quien ? bd.leerVarios(objs.map(o => `meGustaObjRed/${o}_${quien}`)) : objs.map(() => null)]);
     const r = { perfil: { total: Math.max(0, num(cuentas[0] && cuentas[0].total)), mio: !!mios[0] } };
-    if (objs[1]) r.foto = { total: Math.max(0, num(cuentas[1] && cuentas[1].total)), mio: !!mios[1] };
+    if (objs[1]) r.foto = { total: Math.max(0, num(cuentas[1] && cuentas[1].total)), mio: !!mios[1], objeto: objs[1] };
+    r.perfil.objeto = objs[0];
+    try {
+      const vin = pf.uid ? await vinculo(pf.uid) : {}, ids = [...new Set([pf.id, vin.cliente, vin.vendedor].filter(Boolean))];
+      const vend = vin.vendedor ? await perfilPorId(vin.vendedor) : null;
+      const tiendas = vend ? (await tiendasDe(vend.uid, await usuarioRW(vend.uid))).filter(x => !(vend.tiendasOcultas || []).includes(x.id)).map(x => `t_${vend.id}_${x.id}`) : [];
+      const otros = [...ids.filter(x => x !== pf.id).map(x => 'perfil_' + x), ...tiendas];
+      const extra = otros.length ? await bd.leerVarios(otros.map(o => 'contadoresRed/' + o)) : [];
+      r.marca = r.perfil.total + extra.reduce((n, c) => n + Math.max(0, num(c && c.total)), 0);
+    } catch (_) { r.marca = r.perfil.total; }
     return r;
   }
   async function datosDeSeguir(v, pf) {
@@ -1188,7 +1209,10 @@ function crearApp(deps) {
     let tiendas = null;
     if (c && esVendedor(u)) {
       const pf = await perfilVendedor(s.uid, u);
-      tiendas = { vendedor: pf.id, foto: pf.foto || '', lista: (await tiendasDe(s.uid, u)).map(x => { const pr = promoDe(u, x.id, x.id); return { ...x, oculta: (pf.tiendasOcultas || []).includes(x.id), promocion: pr ? (limpio(pr.nombre, 60) || 'Promoción') : null }; }) };
+      const lt = await tiendasDe(s.uid, u), vistas = { ...(pf.tiendasVistas || {}) }, nuevas = lt.filter(x => !vistas[x.id]);
+      if (nuevas.length) { const ah = Date.now(); nuevas.forEach(x => { vistas[x.id] = ah; }); await bd.guardar('perfilesPublicos/' + pf.id, { tiendasVistas: vistas }); memo.borrar('p:' + pf.id); }
+      const ordenT = (a, b) => Number(a.oculta) - Number(b.oculta) || num(vistas[a.id]) - num(vistas[b.id]) || a.nombre.localeCompare(b.nombre, 'es');
+      tiendas = { vendedor: pf.id, foto: pf.foto || '', lista: lt.map(x => { const pr = promoDe(u, x.id, x.id); return { ...x, oculta: (pf.tiendasOcultas || []).includes(x.id), promocion: pr ? (limpio(pr.nombre, 60) || 'Promoción') : null }; }).sort(ordenT) };
     }
     return { cuenta: c ? { ...datos, foto, fotoDeRevendeWays: !c.foto && !!foto, sexo: sexoDe(c, u), uid: undefined, lat: undefined, lon: undefined, ciudadClave: undefined, email: s.email, bloqueados: (bloqueados || []).length } : null,
       faltan: c ? faltantes(c) : [], esVendedor: esVendedor(u), perfilVendedor: esVendedor(u) ? (tiendas ? tiendas.vendedor : (await vinculo(s.uid)).vendedor || null) : null,
@@ -1449,9 +1473,9 @@ function crearApp(deps) {
       ...(lineas.length > 1 ? [`Total: ${pesosAR(total)}`] : []),
       '¿Lo tenés disponible? Contame cómo coordinamos el pago y la entrega. ¡Gracias!',
       `${DOMINIO_RED}/p/${pub.id}`].join('\n');
-    fondo(bd.guardar('consultasRed/' + idReciente(), { publicacion: pub.id, comprador: s.uid, vendedorUid: pub.uid, items: lineas.map(l => ({ pid: l.x.pid, variante: l.variante, cantidad: l.cantidad, precio: l.x.precio })), creadoEn: Date.now() }));
+    fondo(bd.guardar('consultasRed/' + idReciente(), { estado: 'pendiente', compradorPerfil: c.perfilId, publicacion: pub.id, comprador: s.uid, vendedorUid: pub.uid, items: lineas.map(l => ({ pid: l.x.pid, variante: l.variante, cantidad: l.cantidad, precio: l.x.precio })), creadoEn: Date.now() }));
     fondo(sumarInteraccion(pub, s.uid, 'compra', 5));
-    await Promise.all([sumarAfinidad(s.uid, pub.autorId, 3), avisar(pub.uid, c.perfilId, 'consulta', { pub: pub.id, titulo: tituloPub(pub) })]);
+    await Promise.all([sumarAfinidad(s.uid, pub.autorId, 3), avisar(pub.uid, c.perfilId, 'pedido', { pub: pub.id, titulo: tituloPub(pub) })]);
     return { whatsapp: `https://wa.me/${tel}?text=${encodeURIComponent(msg)}` };
   });
 
@@ -1514,6 +1538,10 @@ function crearApp(deps) {
     let me;
     if (await bd.crear(r, { publicacion: pub.id, perfil: quien, uid: v.s.uid, creadoEn: Date.now() })) { await bd.sumar('publicaciones/' + pub.id, { meGusta: 1 }); me = true; }
     else { await bd.borrar(r); await bd.sumar('publicaciones/' + pub.id, { meGusta: -1 }); me = false; }
+    let ult = (Array.isArray(pub.ultimosMG) ? pub.ultimosMG : []).filter(x => x !== quien);
+    if (me) ult = [quien, ...ult].slice(0, 3);
+    else if (ult.length < 3 && num(pub.meGusta) - 1 > ult.length) ult = (await bd.consultar('meGustaRed', { donde: { publicacion: pub.id }, limite: 50 })).map(d => d.datos).filter(d => d.perfil !== quien).sort((a, b) => num(b.creadoEn) - num(a.creadoEn)).slice(0, 3).map(d => d.perfil);
+    await bd.guardar('publicaciones/' + pub.id, { ultimosMG: ult });
     memo.borrar('pub:' + pub.id);
     if (me) await Promise.all([sumarAfinidad(v.s.uid, pub.autorId, 2), avisar(pub.uid, quien, 'megusta_pub', { pub: pub.id, titulo: tituloPub(pub) }, pub.id)]);
     return { meGusta: me, total: Math.max(0, num(pub.meGusta) + (me ? 1 : -1)) };
@@ -2107,7 +2135,7 @@ function crearApp(deps) {
       const a = await perfilPorId(d.datos.de);
       if (!a || v.bloqueados.includes(a.id)) continue;
       const x = d.datos;
-      notificaciones.push({ id: d.id, accion: x.accion, leida: !!x.leida, creadoEn: x.creadoEn, autor: tarjeta(a), pub: x.pub || '', titulo: x.titulo || '', tienda: x.tienda || '', tiendaNombre: x.tiendaNombre || '', vendedor: x.vendedor || '', texto: x.texto || '' });
+      notificaciones.push({ id: d.id, accion: x.accion, leida: !!x.leida, creadoEn: x.creadoEn, autor: tarjeta(a), pub: x.pub || '', titulo: x.titulo || '', tienda: x.tienda || '', tiendaNombre: x.tiendaNombre || '', vendedor: x.vendedor || '', texto: x.texto || '', estrellas: num(x.estrellas) || 0 });
     }
     return { notificaciones, sinLeer: notificaciones.filter(x => !x.leida).length };
   });
@@ -2162,9 +2190,13 @@ function crearApp(deps) {
     const nueva = await bd.crear(`denunciasPerfil/${pf.id}_${v.s.uid}`, { perfil: pf.id, uid: v.s.uid, motivo: limpio(b.motivo, 300) || 'Sin detalle', creadoEn: Date.now(), resuelta: false });
     return nueva ? { ok: true } : { ok: true, repetida: true };
   });
-  async function comentarioDePerfil(id, d, v, pf) {
+  const ID_COM = /^\d{13}[a-z0-9]{6}$/;
+  async function comentarioDePerfil(id, d, v, pf, mios) {
     const a = await perfilPorId(d.autorId);
-    return { id, texto: d.texto, creadoEn: d.creadoEn, autor: tarjeta(a, v.lugar) || { id: '', nombre: 'Usuario', apellido: '', tipo: 'cliente' },
+    return { id, texto: d.texto, creadoEn: d.creadoEn, estrellas: num(d.estrellas) || 0, editado: !!d.editadoEn, responde: d.respondeA || '',
+      menciona: d.menciona ? { id: d.menciona.id, nombre: d.menciona.nombre } : null,
+      meGusta: Math.max(0, num(d.meGusta)), meGustaMio: !!(mios && mios.has(id)),
+      autor: tarjeta(a, v.lugar) || { id: '', nombre: 'Usuario', apellido: '', tipo: 'cliente' },
       puedeBorrar: !!(v.s && (d.uid === v.s.uid || pf.uid === v.s.uid)) };
   }
   ruta('GET', '/perfil/:id/comentarios', async ({ req, p }) => {
@@ -2172,7 +2204,13 @@ function crearApp(deps) {
     if (!pf) falla(404, 'No encontramos este perfil');
     const l = (await bd.consultar('comentariosPerfilRed', { donde: { perfil: pf.id }, limite: 300 })).filter(d => d.datos.estado === 'activo' && !v.bloqueados.includes(d.datos.autorId))
       .sort((a, b) => b.datos.creadoEn - a.datos.creadoEn || (a.id < b.id ? 1 : -1)).slice(0, 100);
-    return { comentarios: await Promise.all(l.map(d => comentarioDePerfil(d.id, d.datos, v, pf))) };
+    await precargar([], l.map(d => d.datos.autorId));
+    const quien = await perfilDeVisitante(v);
+    const marcas = quien && l.length ? await bd.leerVarios(l.map(d => `meGustaComPRed/${d.id}_${quien}`)) : [];
+    const mios = new Set(l.filter((d, i) => marcas[i]).map(d => d.id));
+    const cant = Math.max(0, num(pf.calCant));
+    return { comentarios: await Promise.all(l.map(d => comentarioDePerfil(d.id, d.datos, v, pf, mios))),
+      promedio: cant ? Math.round(num(pf.calSuma) / cant * 10) / 10 : 0, cantidad: cant, yaCalifique: !!(v.s && l.some(d => d.datos.uid === v.s.uid && num(d.datos.estrellas))) };
   });
   ruta('POST', '/perfil/:id/comentarios', async ({ req, p }) => {
     const v = await miembro(req), b = await cuerpo(req), pf = await perfilPorId(p.id);
@@ -2180,22 +2218,67 @@ function crearApp(deps) {
     if (largo(b.texto) > COMENTARIO_MAX) falla(400, `El comentario puede tener hasta ${COMENTARIO_MAX} caracteres`);
     const texto = limpio(String(b.texto || '').replace(/\s+/g, ' '), COMENTARIO_MAX);
     if (!texto) falla(400, 'Escribí tu comentario');
+    const resp = b.responde && ID_COM.test(b.responde) ? await bd.leer('comentariosPerfilRed/' + b.responde) : null;
+    if (b.responde && (!resp || resp.estado !== 'activo' || resp.perfil !== pf.id)) falla(404, 'El comentario que querés responder ya no existe');
+    const estrellas = Math.floor(num(b.estrellas));
+    if (!resp) {
+      if (pf.uid === v.s.uid) falla(400, 'No podés calificarte a vos mismo');
+      if (estrellas < 1 || estrellas > 5) falla(400, 'Elegí de 1 a 5 estrellas');
+    }
     await limitar(v.s.uid, 'comentarPerfil', 50);
-    const quien = await perfilQueActua(v, null), id = idReciente();
-    const d = { perfil: pf.id, uid: v.s.uid, autorId: quien, texto, creadoEn: Date.now(), estado: 'activo' };
+    const quien = await perfilQueActua(v, null), ahora = Date.now();
+    if (!resp) {
+      const previa = (await bd.consultar('comentariosPerfilRed', { donde: { perfil: pf.id, uid: v.s.uid }, limite: 50 })).find(d => d.datos.estado === 'activo' && num(d.datos.estrellas));
+      if (previa) {
+        const cambio = { texto, estrellas, editadoEn: ahora, autorId: quien };
+        await bd.guardar('comentariosPerfilRed/' + previa.id, cambio);
+        await bd.sumar('perfilesPublicos/' + pf.id, { calSuma: estrellas - num(previa.datos.estrellas) }); memo.borrar('p:' + pf.id);
+        if (pf.uid !== v.s.uid) await avisar(pf.uid, quien, 'comentario_perfil', { texto: texto.slice(0, 80), estrellas });
+        return { comentario: await comentarioDePerfil(previa.id, { ...previa.datos, ...cambio }, v, pf), actualizada: true };
+      }
+    }
+    const id = idReciente();
+    const d = { perfil: pf.id, uid: v.s.uid, autorId: quien, texto, creadoEn: ahora, estado: 'activo', meGusta: 0,
+      ...(resp ? { respondeA: b.responde, menciona: { id: resp.autorId, nombre: ((await perfilPorId(resp.autorId)) || {}).nombre || '' } } : { estrellas }) };
     await bd.guardar('comentariosPerfilRed/' + id, d);
-    await bd.sumar('perfilesPublicos/' + pf.id, { comentariosPerfil: 1 }); memo.borrar('p:' + pf.id);
-    if (pf.uid !== v.s.uid) await avisar(pf.uid, quien, 'comentario_perfil', { texto: texto.slice(0, 80) });
+    await bd.sumar('perfilesPublicos/' + pf.id, resp ? { comentariosPerfil: 1 } : { comentariosPerfil: 1, calSuma: estrellas, calCant: 1 }); memo.borrar('p:' + pf.id);
+    if (resp && resp.uid !== v.s.uid) await avisar(resp.uid, quien, 'respuesta_perfil', { texto: texto.slice(0, 80), vendedor: pf.id });
+    else if (!resp && pf.uid !== v.s.uid) await avisar(pf.uid, quien, 'comentario_perfil', { texto: texto.slice(0, 80), estrellas });
     return { comentario: await comentarioDePerfil(id, d, v, pf) };
   });
+  ruta('POST', '/perfil/comentarios/:id/megusta', async ({ req, p }) => {
+    const v = await miembro(req), d = ID_COM.test(p.id) ? await bd.leer('comentariosPerfilRed/' + p.id) : null;
+    if (!d || d.estado !== 'activo') falla(404, 'Este comentario ya no existe');
+    await limitar(v.s.uid, 'megusta', 300);
+    const quien = await perfilQueActua(v, null), r = `meGustaComPRed/${p.id}_${quien}`;
+    let me;
+    if (await bd.crear(r, { comentario: p.id, perfil: quien, uid: v.s.uid, creadoEn: Date.now() })) { await bd.sumar('comentariosPerfilRed/' + p.id, { meGusta: 1 }); me = true; }
+    else { await bd.borrar(r); await bd.sumar('comentariosPerfilRed/' + p.id, { meGusta: -1 }); me = false; }
+    if (me && d.uid !== v.s.uid) await avisar(d.uid, quien, 'megusta_com', { texto: limpio(d.texto, 80), vendedor: d.perfil }, 'cp' + p.id);
+    return { meGusta: me, total: Math.max(0, num(d.meGusta) + (me ? 1 : -1)) };
+  });
   ruta('DELETE', '/perfil/comentarios/:id', async ({ req, p }) => {
-    const s = await sesion(req), d = /^\d{13}[a-z0-9]{6}$/.test(p.id) ? await bd.leer('comentariosPerfilRed/' + p.id) : null;
+    const s = await sesion(req), d = ID_COM.test(p.id) ? await bd.leer('comentariosPerfilRed/' + p.id) : null;
     if (!d || d.estado !== 'activo') falla(404, 'Este comentario ya no existe');
     const pf = await perfilPorId(d.perfil);
     if (d.uid !== s.uid && !(pf && pf.uid === s.uid)) falla(403, 'Solo podés borrar tus comentarios o los de tu perfil');
     await bd.guardar('comentariosPerfilRed/' + p.id, { estado: 'borrado', texto: '' });
-    if (pf) { await bd.sumar('perfilesPublicos/' + pf.id, { comentariosPerfil: -1 }); memo.borrar('p:' + pf.id); }
+    const est = num(d.estrellas);
+    if (pf) { await bd.sumar('perfilesPublicos/' + pf.id, est ? { comentariosPerfil: -1, calSuma: -est, calCant: -1 } : { comentariosPerfil: -1 }); memo.borrar('p:' + pf.id); }
     return { borrado: true };
+  });
+  ruta('GET', '/megusta/quienes', async ({ req, q }) => {
+    const v = await visitante(req), pub = q.get('pub') || '', obj = q.get('obj') || '';
+    let docs;
+    if (pub) { if (!/^\d{13}[a-z0-9]{6}$/.test(pub)) falla(400, 'Publicación inválida'); docs = await bd.consultar('meGustaRed', { donde: { publicacion: pub }, limite: 1000 }); }
+    else if (/^(perfil|t|f)_[a-z0-9_-]{6,90}$/i.test(obj)) docs = await bd.consultar('meGustaObjRed', { donde: { objeto: obj }, limite: 1000 });
+    else falla(400, 'Indicá qué me gusta querés ver');
+    const l = docs.map(d => d.datos).filter(d => d.perfil && !v.bloqueados.includes(d.perfil)).sort((a, b) => num(b.creadoEn) - num(a.creadoEn));
+    const ini = Math.max(0, num(q.get('desde'))), tanda = l.slice(ini, ini + 15);
+    await precargar([], tanda.map(d => d.perfil));
+    const personas = [];
+    for (const d of tanda) { const pf = await perfilPorId(d.perfil); if (pf) personas.push(tarjeta(pf, v.lugar)); }
+    return { total: l.length, personas, siguiente: ini + 15 < l.length ? ini + 15 : null };
   });
   ruta('GET', '/perfiles/fotos', async ({ q }) => {
     const ids = String(q.get('ids') || '').split(',').filter(x => /^[vc][a-z0-9]{6,20}$/.test(x)).slice(0, 60);
@@ -2247,7 +2330,7 @@ function crearApp(deps) {
     const v = await miembro(req), b = await cuerpo(req);
     if (!(await misPerfiles(v)).includes(p.id)) falla(403, 'Solo podés cambiar tu propio catálogo');
     const c = b.colores && typeof b.colores === 'object' ? b.colores : null, colores = {};
-    if (c) for (const k of ['principal', 'fondo', 'contorno', 'nombre', 'precio']) if (HEX.test(c[k] || '')) colores[k] = c[k].toUpperCase();
+    if (c) for (const k of ['principal', 'pagina', 'fondo', 'contorno', 'nombre', 'precio', 'boton']) if (HEX.test(c[k] || '')) colores[k] = c[k].toUpperCase();
     const estetica = { nombre: limpio(b.nombre, 60), colores: Object.keys(colores).length ? colores : null };
     await bd.guardar('perfilesPublicos/' + p.id, { estetica }); memo.borrar('p:' + p.id);
     return { estetica };
@@ -2270,13 +2353,37 @@ function crearApp(deps) {
       perfiles: mios, esVendedorRW: esVendedor(await usuarioRW(v.s.uid)),
       numeros: { publicaciones: pubs.filter(x => x.estado === 'activa').length, pausadas: pubs.filter(x => x.estado === 'pausada').length, productos: prods.length + ventas.reduce((n, x) => n + (x.productos || []).length, 0),
         sinStock: prods.filter(x => x.agotado).length, meGusta: pubs.reduce((n, x) => n + Math.max(0, num(x.meGusta)), 0), comentarios: pubs.reduce((n, x) => n + Math.max(0, num(x.comentarios)), 0),
-        consultas: cuenta(['consulta']), oportunidades: cuenta(['consulta_match']), compartidos: cuenta(['compartio_pub', 'compartio_tienda']) },
+        consultas: cuenta(['consulta', 'pedido']), oportunidades: cuenta(['consulta_match']), compartidos: cuenta(['compartio_pub', 'compartio_tienda']) },
     };
   });
   const fechaAR = s => { const m = /(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(String(s || '')); return m ? Date.UTC(+m[3], +m[2] - 1, +m[1]) + 3 * 3600 * 1000 : 0; };
+  ruta('GET', '/panel/pedidos', async ({ req }) => {
+    const v = await miembro(req), uid = v.s.uid;
+    const docs = (await bd.consultar('consultasRed', { donde: { vendedorUid: uid }, limite: 300 })).sort((a, b) => num(b.datos.creadoEn) - num(a.datos.creadoEn)).slice(0, 150);
+    const pubIds = [...new Set(docs.map(d => d.datos.publicacion))];
+    const pubs = new Map((await bd.leerVarios(pubIds.map(id => 'publicaciones/' + id))).map((p, i) => [pubIds[i], p]));
+    await precargar([], docs.map(d => d.datos.compradorPerfil).filter(Boolean));
+    const pedidos = [];
+    for (const d of docs) {
+      const x = d.datos, p = pubs.get(x.publicacion), comp = x.compradorPerfil ? await perfilPorId(x.compradorPerfil) : null;
+      const items = (x.items || []).map(it => { const pr = ((p && p.propios) || []).find(y => y.pid === it.pid); return { nombre: pr ? pr.nombre : 'Producto', variante: it.variante || '', cantidad: Math.max(1, num(it.cantidad)), precio: num(it.precio), imagen: pr ? (pr.fotos || [])[0] || '' : '' }; });
+      pedidos.push({ id: d.id, estado: x.estado === 'aprobado' ? 'aprobado' : x.estado === 'pendiente' ? 'pendiente' : 'anterior', creadoEn: x.creadoEn, aprobadoEn: x.aprobadoEn || null,
+        publicacion: x.publicacion, titulo: p ? tituloPub({ id: x.publicacion, ...p }) : '', items, total: items.reduce((n, it) => n + it.cantidad * it.precio, 0), comprador: comp ? tarjeta(comp, v.lugar) : null });
+    }
+    return { pedidos };
+  });
+  ruta('POST', '/panel/pedidos/:id/aprobar', async ({ req, p }) => {
+    const v = await miembro(req), d = /^\d{13}[a-z0-9]{6}$/.test(p.id) ? await bd.leer('consultasRed/' + p.id) : null;
+    if (!d || d.vendedorUid !== v.s.uid) falla(404, 'No encontramos este pedido');
+    if (d.estado === 'aprobado') return { estado: 'aprobado' };
+    if (d.estado !== 'pendiente') falla(409, 'Este pedido es anterior al panel de pedidos y no se puede aprobar');
+    await bd.guardar('consultasRed/' + p.id, { estado: 'aprobado', aprobadoEn: Date.now() });
+    memo.borrar(`est:${v.s.uid}:7`); memo.borrar(`est:${v.s.uid}:15`); memo.borrar(`est:${v.s.uid}:30`); memo.borrar(`est:${v.s.uid}:90`); memo.borrar(`est:${v.s.uid}:365`);
+    return { estado: 'aprobado' };
+  });
   ruta('GET', '/panel/estadisticas', async ({ req, q }) => {
     const v = await miembro(req), uid = v.s.uid;
-    const dias = [7, 30, 90].includes(num(q.get('dias'))) ? num(q.get('dias')) : 30;
+    const dias = [7, 15, 30, 90, 365].includes(num(q.get('dias'))) ? num(q.get('dias')) : 30;
     return memo.usar(`est:${uid}:${dias}`, 5 * MIN, async () => {
       const ahora = Date.now(), desde = ahora - dias * DIA;
       const diaDe = ts => Math.min(dias - 1, Math.max(0, Math.floor((ts - desde) / DIA)));
@@ -2287,7 +2394,8 @@ function crearApp(deps) {
       const todas = (await bd.consultar('consultasRed', { donde: { vendedorUid: uid }, limite: 1000 })).map(d => d.datos).sort((a, b) => a.creadoEn - b.creadoEn);
       const primera = new Map(); for (const x of todas) if (!primera.has(x.comprador)) primera.set(x.comprador, x.creadoEn);
       const enPeriodo = todas.filter(x => x.creadoEn >= desde);
-      const porDia = serie(), porProd = new Map(), compradores = new Map();
+      const porDia = serie(), porProd = new Map(), compradores = new Map(), aprobadasPorDia = serie();
+      for (const x of todas) if (x.estado === 'aprobado' && num(x.aprobadoEn) >= desde) aprobadasPorDia[diaDe(x.aprobadoEn)]++;
       let unidades = 0, monto = 0;
       for (const x of enPeriodo) {
         porDia[diaDe(x.creadoEn)]++;
@@ -2296,7 +2404,7 @@ function crearApp(deps) {
       }
       const ventas = { compras: enPeriodo.length, unidades, monto, compradores: compradores.size,
         nuevos: [...compradores.keys()].filter(c => primera.get(c) >= desde).length, recurrentes: [...compradores.values()].filter(n => n > 1).length,
-        porDia, top: [...porProd.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([nombre, n]) => ({ nombre, unidades: n })) };
+        porDia, aprobadasPorDia, top: [...porProd.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([nombre, n]) => ({ nombre, unidades: n })) };
       const avisos = (await bd.consultar('notificacionesRed', { donde: { uid }, limite: 1000 })).map(d => d.datos).filter(x => num(x.creadoEn) >= desde);
       const GRUPOS = { meGusta: a => a.startsWith('megusta'), comentarios: a => ['comentario', 'respuesta', 'comentario_perfil'].includes(a), compartidos: a => a.startsWith('compartio'), seguidores: a => a === 'seguir', teBuscan: a => a === 'consulta_match' };
       const interacciones = {}; for (const k of Object.keys(GRUPOS)) interacciones[k] = { total: 0, porDia: serie() };
@@ -2310,12 +2418,12 @@ function crearApp(deps) {
       let revende = { disponible: false };
       if (esVendedor(u) && (await tiendasDe(uid, u)).some(x => x.activa)) {
         const peds = await verPedidos(await bd.consultar('pedidosRed', { donde: { vendedorUid: uid }, limite: 300 }).then(l => l.filter(d => d.datos.estado === 'enviado' && num(d.datos.creadoEn) >= desde)), 'vendedor');
-        const estados = { pendiente: 0, aprobado: 0, entregado: 0, cancelado: 0 }; let montoW = 0;
-        for (const p of peds) { estados[p.situacion] = (estados[p.situacion] || 0) + 1; if (['aprobado', 'entregado'].includes(p.situacion)) montoW += num(p.total); }
+        const estados = { pendiente: 0, aprobado: 0, entregado: 0, cancelado: 0 }; let montoW = 0; const aprobadosPorDia = serie();
+        for (const p of peds) { estados[p.situacion] = (estados[p.situacion] || 0) + 1; if (['aprobado', 'entregado'].includes(p.situacion)) { montoW += num(p.total); aprobadosPorDia[diaDe(num(p.creadoEn))]++; } }
         const porAprobar = (await bd.consultar(`usuarios/${uid}/pedidos`, { donde: { estado: 'pendiente' }, limite: 300 })).length;
         const cli = (await bd.consultar(`usuarios/${uid}/clientes`, { limite: 1000 })).map(d => d.datos);
         const st = u.estadisticas || {};
-        revende = { disponible: true, wayshop: { pedidos: peds.length, ...estados, monto: montoW }, porAprobar,
+        revende = { disponible: true, wayshop: { pedidos: peds.length, ...estados, monto: montoW, aprobadosPorDia }, porAprobar,
           clientes: { total: cli.length, recurrentes: cli.filter(c => num(c.totalPedidos) > 1).length, nuevos: cli.filter(c => num(c.totalPedidos) <= 1 && fechaAR(c.ultimoPedido) >= desde).length,
             top: cli.slice().sort((a, b) => num(b.totalGastado) - num(a.totalGastado)).slice(0, 5).map(c => ({ nombre: `${limpio(c.nombre, 30)} ${limpio(c.apellido, 30).slice(0, 1)}${c.apellido ? '.' : ''}`.trim() || 'Cliente', pedidos: num(c.totalPedidos), gastado: num(c.totalGastado) })) },
           tienda: { pedidos: num(st.totalPedidos), productos: num(st.totalProductosVendidos), facturacion: num(st.facturacionTotal), ticket: num(st.ticketPromedio),
