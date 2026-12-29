@@ -11,7 +11,9 @@ Plataforma aparte, conectada a los vendedores, precios, stock, combos, sociedade
 | `publico/redsocial.html` | Todo en un solo archivo: inicio, buscador, perfiles, tiendas, compra, pedidos, sociedades, mi perfil y, con `?pagina=registro`, crear cuenta, ingresar, recuperar contraseña y datos de envío. Trae adentro sus estilos, funciones y la demostración. Se edita directamente |
 | `publico/registro.html` | Solo redirige a `redsocial.html?pagina=registro`, para que sigan andando los enlaces viejos |
 | `publico/moderacion.html` | Revisar publicaciones denunciadas, con clave |
-| `publico/publicador.js` | Publicar y administrar publicaciones desde `perfil.html`, con una línea |
+| `publico/publicador.js` | Caja "Publicar en Wayshop" dentro de `perfil.html` (entre "Meta Mensual" y las pestañas), con una línea. El Worker la sirve en `/publicador.js` desde `src/publicador_embebido.js` |
+| `src/publicador_embebido.js` | Copia de `publicador.js` dentro del Worker, para que pegar el Worker en Cloudflare también actualice el publicador. Se genera con `npm run unico`; no editar a mano |
+| `publico/wayshop.png` | Ícono de la pestaña (favicon) de las 5 páginas. Tiene que estar en la carpeta `publico` |
 | `publico/perfil-ejemplo.html` | Solo demostración: cómo se ve `publicador.js` dentro de `perfil.html`. Se puede borrar |
 | `publico/config.js` | Modo demostración o real, y datos públicos de Firebase |
 | `publico/comun.js`, `publico/estilos.css` | Funciones y diseño de `moderacion.html` y `perfil-ejemplo.html` (`redsocial.html` tiene su propia copia adentro) |
@@ -21,11 +23,12 @@ Plataforma aparte, conectada a los vendedores, precios, stock, combos, sociedade
 | `src/catalogo_tienda.js` | Lee los productos de `tienda.html` sin ejecutarlo y sin copiar el costo. Lo usan el servidor y el importador |
 | `src/demo.js`, `src/demo_datos.js` | Datos inventados de la demostración y de las pruebas |
 | `herramientas/importar-catalogo.html` | Arma `catalogo.json` a partir de `tienda.html` |
-| `pruebas/servidor.test.js` | 56 pruebas del servidor: `npm test` |
+| `pruebas/servidor.test.js` | 59 pruebas del servidor: `npm test` |
 | `herramientas/unificar.mjs` | Renueva la demostración que va dentro de `redsocial.html`. Se corre con `npm run unico` cada vez que cambia algo en `src/` |
 | `unico/redsocialworker.js` | El Worker en un solo archivo, por si se pega a mano en Cloudflare. Se genera con `npm run unico` |
-| `PROMPT_DESARROLLADOR.md` | Pedido completo para conectar `perfil.html`, con diagnóstico previo |
-| `PLAN_INTEGRACION.md` | Qué tocar en los archivos de Revende Ways, para hacer con el desarrollador |
+| `PARA_EL_DESARROLLADOR.txt` | **Lo pendiente hoy** del lado de Revende Ways (etapa 10): Contacto en perfil.html, límite de pedidos de workerwebcliente, nota de seguridad y cómo comprobar el publicador nuevo |
+| `PROMPT_DESARROLLADOR.md` | Pedido original para conectar `perfil.html` (17/12). Parte ya está aplicada en Revende Ways: revisar contra la versión actual antes de usarlo |
+| `PLAN_INTEGRACION.md` | Plan original por etapas (17/12). Parte ya está aplicada en Revende Ways: revisar contra la versión actual antes de usarlo |
 
 ## Ver la demostración
 
@@ -60,7 +63,7 @@ No abras la red al público hasta terminar las etapas 1 a 3 de `PLAN_INTEGRACION
 ## Qué lee y qué escribe
 
 - **Solo lee:** `usuarios`, sus combos, sociedades, stock, variantes y tiendas inhabilitadas, más el catálogo y los precios en vivo.
-- **Escribe en colecciones nuevas:** `usuarioswayshop` (clientes; antes `clientesRed`, que se sigue leyendo para no perder cuentas viejas), `vinculosRed`, `perfilesPublicos`, `publicaciones`, `pedidosRed`, `clavesRed`, `calificaciones`, `interesesCliente`, `denuncias`, `limitesRed`, `indicesRed`, `interaccionesRed`, `meGustaRed`, `comentariosRed`, `denunciasComentario`, `guardadosRed`, `consultasRed`, `notificacionesRed`, `avisosRed`, `afinidadRed`, `meGustaObjRed`, `contadoresRed`, `meGustaComRed`, `favoritosRed`, `comentariosPerfilRed`, `denunciasPerfil`. En `perfilesPublicos` suma `estetica` (nombre y colores del catálogo) y `tiendasOcultas`.
+- **Escribe en colecciones nuevas:** `usuarioswayshop` (clientes; antes `clientesRed`, que se sigue leyendo para no perder cuentas viejas), `vinculosRed`, `perfilesPublicos`, `publicaciones`, `pedidosRed`, `clavesRed`, `calificaciones`, `interesesCliente`, `denuncias`, `limitesRed`, `indicesRed`, `interaccionesRed`, `meGustaRed`, `comentariosRed`, `denunciasComentario`, `guardadosRed`, `consultasRed`, `notificacionesRed`, `avisosRed`, `afinidadRed`, `meGustaObjRed`, `contadoresRed`, `meGustaComRed`, `favoritosRed`, `comentariosPerfilRed` (calificaciones con estrellas y sus respuestas), `meGustaComPRed`, `denunciasPerfil`. En `consultasRed` guarda el estado del pedido por WhatsApp (pendiente o aprobado). En `perfilesPublicos` suma `estetica` (nombre y colores del catálogo) y `tiendasOcultas`.
 - **Los pedidos** los guarda `workerwebcliente`, igual que los de `tienda.html`.
 - **El navegador nunca recibe** precio mayorista, margen, código de vendedor, correo, CUIT ni dirección de otra persona. El WhatsApp del vendedor aparece recién al confirmar una compra.
 
@@ -86,6 +89,7 @@ Estas reglas se cumplen en el servidor, no solo en la pantalla.
 ## Cómo busca
 
 - **Productos:** solo los que un emprendedor tiene en una tienda con márgenes, o publicó en la red, y que tengan stock. Una tienda recién configurada tarda hasta 30 minutos en aparecer; si el emprendedor publica en la red, aparece enseguida. El precio, el margen y el stock se leen al momento.
+- **Mientras se escribe:** una ventana con Personas (vendedores y clientes), Productos (nombre, título o precio: "15000" encuentra precios cercanos) y Servicios (muy pronto). Enter abre la página completa de resultados.
 - **Sociedades:** por nombre, por integrante, por quien la creó o por celular. El celular se busca desde 8 números y nunca se muestra.
 
 ## Cómo ordena el inicio y el Feed
@@ -111,7 +115,7 @@ La cinta de navegación (Inicio, Perfil, Feed y Notificaciones) queda siempre vi
 - **Seguir:** botón al lado del nombre en publicaciones, perfiles, tiendas y catálogos. Cuenta seguidores y seguidos, avisa y ordena primero el inicio de quien sigue (`seguidoresRed`).
 - **Me gusta del perfil y del catálogo:** comparten el mismo contador; la foto de perfil tiene el suyo (compartido con la tienda).
 - **"Ver catálogo completo del vendedor":** solo en publicaciones. Ofrece el catálogo de productos propios y las tiendas de Revende Ways de esa persona (`/perfil/:id/catalogos`).
-- **Pedidos:** llegan a `workerwebcliente /pedido` con los mismos datos que `tienda.html`. Pendiente del lado de `workerwebcliente`: usar `X-Cliente-IP` cuando `X-RedSocial-Key` coincide con `CLAVE_RED_SOCIAL`, para que el límite de 15 pedidos cada 10 minutos sea por cliente y no para toda la red.
+- **Pedidos:** llegan a `workerwebcliente /pedido` con los mismos datos que `tienda.html`. `workerwebcliente` ya reconoce `X-RedSocial-Key`: si coincide con su secreto `CLAVE_RED_SOCIAL` (el mismo valor que en este Worker), el pedido no cuenta para su límite de 15 cada 10 minutos por IP. El límite por persona lo pone Wayshop (20 compras por cuenta). Para comprobar que la clave está cargada aquí: `/api/salud` → `claveRedSocial: true`.
 - **Hasta 4 fotos por producto.** En la publicación se ven en grilla: 1 cuadrada, 2 lado a lado, 3 con la última a lo ancho y 4 en cuadrícula.
 - **Mi ciudad (ruta vieja `zona=ciudad`):** una vez ordena por interacción y la siguiente, al azar. Cada persona suma una vez por publicación: 1 punto por abrir un producto o combo y 5 por comprar.
 - **Vendedor más cercano (ruta vieja `zona=cercanos`):** publicaciones de vendedores, de la más cerca a la más lejos. Usa la ubicación del teléfono si la persona la permite (no se guarda) o su domicilio. Del vendedor usa el `direccion` de su perfil o, si lo elige al publicar, la de su teléfono. Las coordenadas se guardan redondeadas a 1 km y nunca se muestran.
