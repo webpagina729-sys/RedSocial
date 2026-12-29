@@ -11,7 +11,7 @@ Plataforma aparte, conectada a los vendedores, precios, stock, combos, sociedade
 | `publico/redsocial.html` | Todo en un solo archivo: inicio, buscador, perfiles, tiendas, compra, pedidos, sociedades, mi perfil y, con `?pagina=registro`, crear cuenta, ingresar, recuperar contraseña y datos de envío. Trae adentro sus estilos, funciones y la demostración. Se edita directamente |
 | `publico/registro.html` | Solo redirige a `redsocial.html?pagina=registro`, para que sigan andando los enlaces viejos |
 | `publico/moderacion.html` | Revisar publicaciones denunciadas, con clave |
-| `publico/publicador.js` | Caja "Publicar en Wayshop" dentro de `perfil.html` (entre "Meta Mensual" y las pestañas), con una línea. El Worker la sirve en `/publicador.js` desde `src/publicador_embebido.js` |
+| `publico/publicador.js` | Caja "Publicar en Wayshop" dentro de `perfil.html` (entre "Meta Mensual" y las pestañas), con una línea. El Worker la sirve en `/api/publicador.js` (y también en `/publicador.js`) desde `src/publicador_embebido.js`. perfil.html tiene que cargar `/api/publicador.js`: esa dirección no existe en la carpeta `publico`, así que con solo pegar el Worker ya llega la última versión |
 | `src/publicador_embebido.js` | Copia de `publicador.js` dentro del Worker, para que pegar el Worker en Cloudflare también actualice el publicador. Se genera con `npm run unico`; no editar a mano |
 | `publico/wayshop.png` | Ícono de la pestaña (favicon) de las 5 páginas. Tiene que estar en la carpeta `publico` |
 | `publico/perfil-ejemplo.html` | Solo demostración: cómo se ve `publicador.js` dentro de `perfil.html`. Se puede borrar |
