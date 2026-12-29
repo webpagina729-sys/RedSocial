@@ -8,3 +8,8 @@ if (i < 0 || j < 0 || html.indexOf(desde, i + 1) >= 0) throw new Error('No encon
 const salida = html.slice(0, i + desde.length) + demo + html.slice(j);
 writeFileSync(ruta, salida);
 console.log('publico/redsocial.html: demostración actualizada,', Math.round(salida.length / 1024) + ' KB');
+
+const publicador = leer(new URL('../publico/publicador.js', import.meta.url), 'utf8');
+writeFileSync(new URL('../src/publicador_embebido.js', import.meta.url),
+  '// Generado por "npm run unico" desde publico/publicador.js. No editar a mano.\nexport default ' + JSON.stringify(publicador) + ';\n');
+console.log('src/publicador_embebido.js: publicador.js adentro del Worker,', Math.round(publicador.length / 1024) + ' KB');
