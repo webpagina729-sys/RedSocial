@@ -917,6 +917,15 @@ test('publicador.js va adentro del Worker y es idéntico al de la carpeta public
   const emb = (await import('../src/publicador_embebido.js')).default;
   assert.equal(emb, readFileSync(new URL('../publico/publicador.js', import.meta.url), 'utf8'), 'correr "npm run unico" para actualizar src/publicador_embebido.js');
 });
+test('el Worker (unico/redsocialworker.js, el que se pega en Cloudflare) entrega el publicador en /publicador.js y en /api/publicador.js', async () => {
+  const w = (await import('../unico/redsocialworker.js')).default, emb = (await import('../src/publicador_embebido.js')).default;
+  for (const ruta of ['/publicador.js', '/api/publicador.js']) {
+    const r = await w.fetch(new Request('https://redsocialworker.tuweb.workers.dev' + ruta), {}, {});
+    assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /javascript/); assert.equal(r.headers.get('cross-origin-resource-policy'), 'cross-origin');
+    assert.equal(await r.text(), emb);
+  }
+  const p = await w.fetch(new Request('https://x.dev/api/publicador.js', { method: 'POST' }), {}, {}); assert.equal(p.status, 405);
+});
 test('buscador: personas (vendedores y clientes) y productos por precio', async () => {
   const x = armar(); await conCliente(x); await conCliente(x, 'cli_dos');
   const p = await venta(x, 'cli_ana', { variantes: null });
