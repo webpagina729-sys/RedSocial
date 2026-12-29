@@ -1,4 +1,4 @@
-name = "redsocialworker"  # https://redsocialworker.tuweb.workers.dev
+name = "redsocialworker"
 main = "src/index.js"
 compatibility_date = "2026-06-01"
 compatibility_flags = ["global_fetch_strictly_public"]
@@ -6,14 +6,14 @@ compatibility_flags = ["global_fetch_strictly_public"]
 [assets]
 directory = "./publico"
 binding = "ASSETS"
-run_worker_first = ["/api/*", "/fotos/*", "/p/*", "/t/*", "/c/*"]
+run_worker_first = ["/api/*", "/fotos/*", "/p/*", "/t/*", "/c/*", "/publicador.js"]
 
 [[r2_buckets]]
 binding = "FOTOS"
 bucket_name = "red-social-fotos"
 
 [vars]
-FIREBASE_PROJECT_ID = "revende-weys"  # el mismo projectId de perfil.html y de config.js
+FIREBASE_PROJECT_ID = "revende-weys"
 COSTO_RETIRO = "1000"
 COSTO_DOMICILIO = "12000"
 DENUNCIAS_PARA_OCULTAR = "5"
