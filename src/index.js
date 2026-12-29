@@ -15,6 +15,8 @@ export function servirPublicador(req) {
   return new Response(req.method === 'HEAD' ? null : publicador, { headers: CABECERAS_PUBLICADOR });
 }
 
+const RUTAS_PUBLICADOR = new Set(['/publicador.js', '/api/publicador.js']);
+
 export default {
-  fetch: (req, env, ctx) => (new URL(req.url).pathname === '/publicador.js' ? servirPublicador(req) : red.fetch(req, env, ctx, catalogo)),
+  fetch: (req, env, ctx) => (RUTAS_PUBLICADOR.has(new URL(req.url).pathname) ? servirPublicador(req) : red.fetch(req, env, ctx, catalogo)),
 };
