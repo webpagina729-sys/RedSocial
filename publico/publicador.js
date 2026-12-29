@@ -18,6 +18,13 @@
   .rwp-lanzar.claro{background:#f3f4f6;color:#1a1a1a}.rwp .p.cl{background:#fff;color:#0052cc;box-shadow:inset 0 0 0 1.5px #06f}.rwp .fts{display:flex;flex-wrap:wrap;gap:8px}.rwp .ft{position:relative}.rwp .ft img{width:78px;height:78px;object-fit:cover;border-radius:10px;display:block}.rwp .ft button{position:absolute;top:3px;right:3px;width:24px;height:24px;border-radius:50%;background:rgb(0 0 0/.62);color:#fff}
   .rwp .ag{display:flex;gap:8px}.rwp .ag input{flex:1;min-width:0}.rwp .ab{min-height:46px;padding:0 14px;border-radius:8px;background:#f3f4f6;font-weight:700}.rwp .chs{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}.rwp .ch{display:inline-flex;align-items:center;gap:4px;padding:4px 6px 4px 11px;border-radius:999px;background:#dceaff;color:#0052cc;font-size:13.5px;font-weight:600}.rwp .ch button{width:22px;height:22px;border-radius:50%;color:#0052cc}
   .rwp .dos{display:grid;grid-template-columns:1fr 1fr;gap:10px}.rwp-lanzar:disabled{opacity:.7;cursor:wait}.rwp label[hidden]{display:none}
+  .rwp-caja{background:#fff;border-radius:12px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.08);margin:0 0 14px;font-family:'DM Sans',system-ui,sans-serif;color:#1a1a1a}
+  .rwp-caja *{box-sizing:border-box}.rwp-caja .t{font-size:13px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:#666;margin:0 0 10px;display:flex;align-items:center;gap:5px}.rwp-caja .t .w{color:#0066ff}.rwp-caja .t .s{color:#00a650}.rwp-caja .t span{text-transform:none;letter-spacing:-.01em;font-size:14px}
+  .rwp-caja .fl{display:flex;gap:8px;align-items:center}.rwp-caja .in{flex:1;min-width:0;min-height:40px;padding:9px 12px;border:1px solid #e5e5e5;border-radius:8px;font:14px 'DM Sans',system-ui,sans-serif;color:#666;background:#f9fafb;text-align:left;cursor:text;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rwp-caja .in:hover{border-color:#0066ff}
+  .rwp-caja .pb{flex:none;min-height:40px;padding:0 16px;border:0;border-radius:8px;background:#0066ff;color:#fff;font:700 14px 'DM Sans',system-ui,sans-serif;cursor:pointer}.rwp-caja .pb:hover{background:#0052cc}.rwp-caja .pb:disabled{opacity:.7;cursor:wait}
+  .rwp-caja .mp{display:block;margin:8px 0 0 auto;padding:2px 0;border:0;background:none;color:#0052cc;font:700 12.5px 'DM Sans',system-ui,sans-serif;text-decoration:underline;cursor:pointer}
+  .rwp .selp{display:grid;gap:6px}.rwp .selp .it{display:flex;align-items:center;gap:10px;border:1.5px solid #06f;background:#f0f4ff;border-radius:8px;padding:6px 8px}.rwp .selp img{width:40px;height:40px;border-radius:6px;object-fit:cover;flex:none;background:#f3f4f6}.rwp .selp span{flex:1;min-width:0;font-size:13.5px;line-height:1.3;overflow-wrap:anywhere}.rwp .selp small{color:#06f;font-weight:700}.rwp .selp button{width:28px;height:28px;border-radius:50%;color:#666;font-size:18px;flex:none}
+  .rwp .cnt{color:#06f}
   .rwp-lanzar{display:flex;align-items:center;justify-content:center;width:100%;min-height:46px;margin:0 0 14px;border:0;border-radius:8px;background:#06f;color:#fff;font:700 15px 'DM Sans',system-ui,sans-serif;cursor:pointer}`;
   function estilos() { if (document.getElementById('rwp-css')) return; const s = document.createElement('style'); s.id = 'rwp-css'; s.textContent = CSS; document.head.append(s); }
 
@@ -68,7 +75,7 @@
     d.querySelector('.vi').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); sumar($('.vi'), est.vops, 30, () => chips('.cl2', est.vops, 'vq')); } };
     fotos();
   }
-  async function abrir({ pedir, alPublicar = () => {} }) {
+  async function abrir({ pedir, alPublicar = () => {}, texto = '' }) {
     estilos();
     const d = document.createElement('dialog'); d.className = 'rwp'; d.setAttribute('aria-label', 'Crear publicación');
     const $ = s => d.querySelector(s);
@@ -90,8 +97,9 @@
     const genero = est.op.perfil.genero || '';
     $('.c').innerHTML = `<div class="e" role="alert" hidden></div>
       <div class="seg" role="group" aria-label="Qué querés publicar">${[['combo', 'Combo'], ['promocion', 'Promoción'], ['productos', 'Productos']].map(([k, n]) => `<button type="button" data-tipo="${k}">${n}</button>`).join('')}</div>
-      <label class="zt"><b>Tienda</b><select></select></label><div class="zona"></div>
-      <label><b>Texto de la publicación</b><textarea maxlength="800" placeholder="Contá qué ofrecés y cómo coordinás la entrega"></textarea></label>
+      <label><b>Título</b><input type="text" class="tit" maxlength="120" placeholder="Ej.: Zapatillas urbanas, nueva temporada"></label>
+      <label><b>Descripción</b><textarea maxlength="800" placeholder="Contá qué ofrecés y cómo coordinás la entrega">${esc(texto)}</textarea></label>
+      <label class="zt"><b>Categoría (tienda)</b><select></select></label><div class="zona"></div>
       <p class="n">Aparece en el inicio de la red y en tu perfil, con los precios de tu tienda. Si cambiás un margen o se termina el stock, se actualiza sola.</p>
       <div class="ub"><span class="r">Tu ubicación para "Vendedor más cercano"</span><p class="n"><span class="ubt"></span> <button type="button" class="ubb"></button></p></div>
       ${genero ? '' : '<div><span class="r">En los avisos, ¿cómo te nombramos?</span><div class="seg gen" role="group"><button type="button" data-g="vendedora">La vendedora</button><button type="button" data-g="vendedor">El vendedor</button></div></div>'}`;
@@ -131,25 +139,70 @@
       if (!l.length) { $('.zt').hidden = true; z.innerHTML = '<p class="n">No tenés promociones activas. Crealas en "Mis tiendas guardadas" de Revende Ways.</p>'; return; }
       sel.innerHTML = l.map(t => `<option value="${esc(t.id)}">${esc(t.nombre)}${t.nombre !== t.categoria ? ' · ' + esc(t.categoria) : ''}${est.tipo === 'promocion' ? ' · ' + esc(t.promocion) : ''}</option>`).join('');
       if (l.some(t => t.id === est.tienda)) sel.value = est.tienda; est.tienda = sel.value;
+      if (est.tipo === 'productos') { z.innerHTML = '<span class="r">Productos <span class="cuantos"></span></span><div class="selp"></div><button class="p cl elegir" type="button" style="margin-top:8px">Elegir productos</button><p class="n" style="margin-top:8px">Hasta 4 productos de la misma tienda. Precio, variantes, características y fotos se completan solos.</p>'; pintarElegidos(); return; }
       z.innerHTML = '<span class="r">Elegí hasta 10 productos <span class="cuantos"></span></span><input type="search" placeholder="Buscar producto" aria-label="Buscar producto" style="margin-bottom:8px"><div class="l"><p class="n">Cargando...</p></div>';
       let t; z.querySelector('input').oninput = e => { clearTimeout(t); t = setTimeout(() => productos(e.target.value), 250); };
       productos();
     }
+    const MAX_P = 4, cache = new Map();
+    const sinTilde = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    function pintarElegidos() {
+      const c = $('.selp'); if (!c) return;
+      c.innerHTML = [...est.elegidos.entries()].map(([k, p]) => `<div class="it">${p.imagen ? `<img src="${img(p.imagen)}" alt="">` : ''}<span>${esc(p.nombre)}<br><small>${pesos(p.precio)}</small></span><button type="button" data-quitar="${esc(k)}" aria-label="Quitar ${esc(p.nombre)}">×</button></div>`).join('');
+      $('.cuantos').textContent = `(${est.elegidos.size}/${MAX_P})`;
+      const b = $('.elegir'); if (b) b.textContent = est.elegidos.size ? 'Cambiar productos' : 'Elegir productos';
+    }
+    async function todosDeTienda(tienda) {
+      if (cache.has(tienda)) return cache.get(tienda);
+      const l = []; let desde = 0;
+      for (let i = 0; i < 15 && desde != null; i++) { const r = await pedir('GET', `/vendedor/productos?tienda=${encodeURIComponent(tienda)}&promo=0&desde=${desde}`); l.push(...r.productos); desde = r.siguiente; }
+      l.forEach(p => { p.palabras = sinTilde([p.nombre, ...(p.caracteristicas || [])].join(' ')).split(/[^a-z0-9ñ]+/).filter(Boolean); });
+      cache.set(tienda, l); return l;
+    }
+    async function elegirProductos() {
+      const m = document.createElement('dialog'); m.className = 'rwp'; m.setAttribute('aria-label', 'Elegir productos');
+      const marcados = new Map(est.elegidos);
+      m.innerHTML = `<header><h2>Elegir productos <span class="cnt"></span></h2><button class="x" type="button" aria-label="Cerrar">×</button></header><div class="c"><input type="search" placeholder="Buscar producto" aria-label="Buscar producto" autocomplete="off"><div class="e" role="alert" hidden></div><div class="l"><p class="n">Cargando productos...</p></div></div><footer><button class="p ok" type="button">Listo</button></footer>`;
+      document.body.append(m); m.addEventListener('close', () => m.remove()); m.showModal();
+      const q2 = s => m.querySelector(s), lista = q2('.l'), err = t2 => { q2('.e').textContent = t2; q2('.e').hidden = !t2; };
+      q2('.x').onclick = () => m.close();
+      const cnt = () => { q2('.cnt').textContent = `(${marcados.size}/${MAX_P})`; };
+      let todos = [];
+      const pintar = () => {
+        const ts = sinTilde(q2('input').value.trim()).split(/\s+/).filter(Boolean);
+        const v = ts.length ? todos.filter(p => ts.every(x => p.palabras.some(w => w.startsWith(x)))) : todos;
+        lista.innerHTML = v.slice(0, 120).map(p => { const k = p.cat + ':' + p.id; return fila('checkbox', k, marcados.has(k), p.imagen, p.nombre, (p.pct ? `<s>${pesos(p.antes)}</s> ` : '') + `<b>${pesos(p.precio)}</b>`); }).join('') || '<p class="n">No encontramos productos con ese nombre.</p>';
+      };
+      try { todos = await todosDeTienda(est.tienda); } catch (x) { lista.innerHTML = `<p class="e">${esc(x.message)}</p>`; return; }
+      if (!m.isConnected) return;
+      q2('input').oninput = pintar;
+      m.addEventListener('change', e => {
+        const i = e.target; if (i.type !== 'checkbox') return; err('');
+        if (i.checked && marcados.size >= MAX_P) { i.checked = false; return err(`Podés elegir hasta ${MAX_P} productos.`); }
+        const p = todos.find(x => x.cat + ':' + x.id === i.value);
+        if (i.checked && p) marcados.set(i.value, p); else marcados.delete(i.value);
+        cnt();
+      });
+      q2('.ok').onclick = () => { est.elegidos = marcados; pintarElegidos(); mal(''); m.close(); };
+      cnt(); pintar(); q2('input').focus();
+    }
     d.addEventListener('click', e => {
       const b = e.target.closest('[data-tipo]'); if (b) { est.tipo = b.dataset.tipo; dibujar(); }
+      if (e.target.closest('.elegir')) { elegirProductos(); return; }
+      const qx = e.target.closest('[data-quitar]'); if (qx) { est.elegidos.delete(qx.dataset.quitar); pintarElegidos(); return; }
       const g = e.target.closest('[data-g]'); if (g) { est.genero = g.dataset.g; d.querySelectorAll('[data-g]').forEach(x => x.setAttribute('aria-pressed', x === g)); }
     });
     d.addEventListener('change', e => {
       const i = e.target;
-      if (i.matches('.zt select')) { est.tienda = i.value; est.elegidos.clear(); $('.cuantos').textContent = ''; productos(); }
+      if (i.matches('.zt select')) { est.tienda = i.value; est.elegidos.clear(); if (est.tipo === 'productos') pintarElegidos(); else { $('.cuantos').textContent = ''; productos(); } }
       if (i.type === 'radio') est.combo = i.value;
-      if (i.type === 'checkbox') {
+      if (i.type === 'checkbox' && i.closest('.l')) {
         if (i.checked && est.elegidos.size >= 10) { i.checked = false; return mal('Podés elegir hasta 10 productos.'); }
         if (i.checked) est.elegidos.set(i.value, $('.l').datos.get(i.value)); else est.elegidos.delete(i.value);
         $('.cuantos').textContent = est.elegidos.size ? `(${est.elegidos.size})` : '';
       }
     });
-    $('.p').onclick = async e => {
+    $('footer .p').onclick = async e => {
       const b = e.currentTarget; mal('');
       if (est.tipo === 'combo' && !est.combo) return mal('Elegí un combo.');
       if (est.tipo !== 'combo' && !est.elegidos.size) return mal('Elegí al menos un producto.');
@@ -158,7 +211,7 @@
       try {
         if (est.genero) await pedir('POST', '/vendedor/perfil', { genero: est.genero });
         const combo = est.op.combos.find(c => c.id === est.combo);
-        const r = await pedir('POST', '/publicaciones', { como: 'vendedor', tipo: est.tipo, texto: $('textarea').value, tienda: combo ? combo.tienda : est.tienda, comboId: est.combo || undefined, productos: [...est.elegidos.values()] });
+        const r = await pedir('POST', '/publicaciones', { como: 'vendedor', tipo: est.tipo, titulo: $('.tit').value.trim(), texto: $('textarea').value, tienda: combo ? combo.tienda : est.tienda, comboId: est.combo || undefined, productos: [...est.elegidos.values()].map(p => ({ cat: p.cat, id: p.id })) });
         d.close(); alPublicar(r.publicacion);
       } catch (x) { mal(x.message); b.disabled = false; b.textContent = 'Publicar'; }
     };
@@ -254,8 +307,9 @@
   const colocar = () => {
     const donde = document.querySelector(lugar); if (!donde) return;
     estilos();
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'rwp-lanzar'; b.textContent = 'Publicar en la red social';
-    const m = document.createElement('button'); m.type = 'button'; m.className = 'rwp-lanzar claro'; m.textContent = 'Mis publicaciones';
+    const caja = document.createElement('section'); caja.className = 'rwp-caja'; caja.setAttribute('aria-label', 'Publicar en Wayshop');
+    caja.innerHTML = '<h3 class="t">Publicar en <span><b class="w">Ways</b><b class="s">hop</b></span></h3><div class="fl"><button type="button" class="in">¿Qué querés vender hoy?</button><button type="button" class="pb">Publicar</button></div><button type="button" class="mp">Mis publicaciones</button>';
+    const b = caja.querySelector('.pb'), m = caja.querySelector('.mp'), entrada = caja.querySelector('.in');
     const sesion = async callado => {
       if (window.RW_PRUEBA) return window.RW_PRUEBA;
       const u = usuarioFirebase() || (await entrarSolo()) || (callado ? null : await pedirIngreso());
@@ -267,9 +321,12 @@
         if (!j.ok) throw new Error(j.error); return j;
       };
     };
-    b.onclick = async () => { b.disabled = true; try { const pedir = await sesion(); if (pedir) abrir({ pedir, alPublicar() { b.textContent = '¡Publicado! Publicar otra vez'; } }); } finally { b.disabled = false; } };
+    b.onclick = async () => { b.disabled = true; try { const pedir = await sesion(); if (pedir) abrir({ pedir, alPublicar() { entrada.textContent = '¡Publicado! ¿Publicás otra?'; } }); } finally { b.disabled = false; } };
+    entrada.onclick = () => b.click();
     m.onclick = async () => { m.disabled = true; try { const pedir = await sesion(); if (pedir) misPublicaciones({ pedir }); } finally { m.disabled = false; } };
-    donde.prepend(b, m);
+    const meta = [...document.querySelectorAll('.card')].find(c => { const x = c.querySelector('.card-title'); return x && x.textContent.trim() === 'Meta Mensual'; });
+    const tabs = document.querySelector('.tabs');
+    if (meta && tabs && meta.nextElementSibling === tabs) meta.after(caja); else donde.prepend(caja);
     window.RWPublicador.sincronizar = async () => { const pedir = await sesion(true); if (!pedir) return null; try { return await pedir('POST', '/vendedor/sincronizar'); } catch (_) { return null; } };
     if (window.RW_PRUEBA) window.RWPublicador.sincronizar();
     else if (window.firebase && firebase.auth) try { const soltar = firebase.auth().onAuthStateChanged(u => { if (u) { soltar(); window.RWPublicador.sincronizar(); } }); } catch (_) {}
