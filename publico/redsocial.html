@@ -890,6 +890,11 @@ dialog.quienes #qMas { margin: 0 16px 14px; width: calc(100% - 32px); }
 .calif-cab { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; } .calif-cab h2 { font-size: 16px; }
 .calif-prom { display: inline-flex; align-items: center; gap: 5px; font-size: 14px; } .calif-prom small { color: var(--texto2); }
 .calif-vacio { text-align: center; padding: 12px 0 4px; }
+dialog.cc-m { max-width: 400px; } .cc-cab { display: flex; align-items: center; gap: 10px; text-align: left; } .cc-cab .crece { min-width: 0; } .cc-cab h2 { font-size: 16.5px; margin: 0; } .cc-cab .sub { margin: 1px 0 0; font-size: 13px; }
+dialog.cc-m .elegir-est { margin: 12px 0 2px; } .cc-com { display: block; text-align: left; margin-top: 8px; } .cc-com .rotulo { font-size: 13px; } .cc-com textarea { min-height: 42px; resize: none; margin-top: 4px; line-height: 1.35; } .cc-com .contador { display: block; text-align: right; font-size: 11.5px; color: var(--texto2); }
+dialog.cc-m #ccOk { gap: 6px; } dialog.cc-m #ccOk .ico { width: 17px; height: 17px; } dialog.cc-m .acciones { display: grid; grid-template-columns: 1fr 1fr; } dialog.cc-m .acciones .btn { white-space: nowrap; padding-inline: 10px; min-width: 0; }
+.cp-like { gap: 4px; font-weight: 700; font-size: 12.5px; } .cp-like span:empty { display: none; } .cp-like[aria-pressed=true] { color: #e0245e !important; }
+.graf-ref i { height: 2px !important; }
 dialog.califica { text-align: center; } dialog.califica .acciones { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
 .elegir-est { display: flex; justify-content: center; gap: 6px; margin: 14px 0 4px; }
 .elegir-est button { width: 36px; height: 36px; font-size: 25px; line-height: 1; color: #d4d9df; border-radius: 10px; transition: transform .1s, color .1s; }
@@ -2905,7 +2910,7 @@ if (window.RED_PAGINA === 'red') {
   const estrellitas = n => `<span class="estrellas" role="img" aria-label="${n} de 5 estrellas"><span class="e">★★★★★<i style="width:${Math.max(0, Math.min(5, n)) * 20}%">★★★★★</i></span></span>`;
   const quienCalifica = p => (p.tipo === 'vendedor' || p.tipo === 'cliente' && p.rol === 'vendedor' ? (p.genero === 'vendedora' || p.sexo === 'Mujer' ? 'a esta vendedora' : 'a este vendedor') : 'a este usuario');
   const comentarioPerfilHTML = c => `<div class="com${c.responde ? ' resp' : ''}" data-com-perfil="${esc(c.id)}">${avatar(c.autor, 'mini')}<div class="crece" style="min-width:0"><div class="globo-com"><div class="com-cab"><a class="nombre" href="#/perfil/${esc(c.autor.id)}">${nombreDe(c.autor)}</a>${c.estrellas ? estrellitas(c.estrellas) : ''}</div><p class="txt-com">${c.menciona ? `<a class="mencion" href="#/perfil/${esc(c.menciona.id)}">@${esc(c.menciona.nombre)}</a> ` : ''}${esc(c.texto)}</p><button class="ver-mas-com" type="button" hidden>ver más</button></div>
-    <div class="pie-com"><small>${esc(hace(c.creadoEn))}${c.editado ? ' · editada' : ''}</small><button class="texto-btn com-like" type="button" data-cp-like="${esc(c.id)}" aria-pressed="${!!c.meGustaMio}" aria-label="Me gusta">${ico('corazon')}<span>${c.meGusta || ''}</span></button>${yo.cuenta ? `<button class="texto-btn" type="button" data-cp-resp="${esc(c.id)}" data-quien="${esc(c.autor.nombre)}">Responder</button>` : ''}${c.puedeBorrar ? `<button class="texto-btn com-borrar" type="button" data-borrar-com-perfil="${esc(c.id)}" aria-label="Borrar" title="Borrar">${ico('basura')}</button>` : ''}</div></div></div>`;
+    <div class="pie-com"><small>${esc(hace(c.creadoEn))}${c.editado ? ' · editada' : ''}</small><button class="texto-btn com-like cp-like" type="button" data-cp-like="${esc(c.id)}" aria-pressed="${!!c.meGustaMio}" aria-label="Me gusta">${ico('corazon')}Me gusta<span>${c.meGusta || ''}</span></button>${yo.cuenta ? `<button class="texto-btn" type="button" data-cp-resp="${esc(c.id)}" data-quien="${esc(c.autor.nombre)}">Responder</button>` : ''}${c.puedeBorrar ? `<button class="texto-btn com-borrar" type="button" data-borrar-com-perfil="${esc(c.id)}" aria-label="Borrar" title="Borrar">${ico('basura')}</button>` : ''}</div></div></div>`;
   const ordenarCalif = l => { const raiz = l.filter(c => !c.responde), hijos = l.filter(c => c.responde).sort((a, b) => a.creadoEn - b.creadoEn); return raiz.flatMap(c => [c, ...hijos.filter(h => h.responde === c.id)]); };
   function pedirEstrellas(p, antes) {
     return new Promise(listo => {
@@ -3048,18 +3053,24 @@ if (window.RED_PAGINA === 'red') {
   }
   async function calificarDesdeCatalogo(p, n) {
     if (!(await pedirCuenta('Para calificar', null, aquiMismo()))) return;
-    const TXT = ['', 'Muy mala', 'Mala', 'Buena', 'Muy buena', 'Excelente'];
-    const d = abrirDialogo('modal califica', `<h2>Calificá ${esc(quienCalifica(p) || 'a este vendedor')}</h2><p class="sub">${esc(`${p.nombre} ${p.apellido || ''}`.trim())}</p><div class="elegir-est" role="radiogroup" aria-label="Estrellas">${[1, 2, 3, 4, 5].map(i => `<button type="button" role="radio" data-est="${i}" aria-label="${i} ${i === 1 ? 'estrella' : 'estrellas'}">★</button>`).join('')}</div><p class="sub est-txt"></p><div class="error" role="alert" hidden></div><textarea class="entrada" id="ccTx" maxlength="300" rows="3" placeholder="Contá cómo te fue" aria-label="Comentario"></textarea><div class="acciones"><button class="btn claro" type="button" data-cerrar>Cancelar</button><button class="btn azul" type="button" id="ccOk">Calificar</button></div>`);
+    const TXT = ['', 'Muy mala', 'Mala', 'Buena', 'Muy buena', 'Excelente'], nom = `${p.nombre} ${p.apellido || ''}`.trim();
+    const d = abrirDialogo('modal califica cc-m', `<div class="cc-cab">${avatar(p, 'mini')}<div class="crece"><h2 class="un">Calificá ${esc(quienCalifica(p) || 'a este vendedor')}</h2><p class="sub un">${esc(nom)}</p></div></div>
+      <div class="elegir-est" role="radiogroup" aria-label="Estrellas">${[1, 2, 3, 4, 5].map(i => `<button type="button" role="radio" data-est="${i}" aria-label="${i} ${i === 1 ? 'estrella' : 'estrellas'}">★</button>`).join('')}</div><p class="sub est-txt"></p>
+      <div class="error" role="alert" hidden></div><label class="cc-com"><span class="rotulo">Dejale un comentario <span class="ob">*</span></span><textarea class="entrada" id="ccTx" maxlength="300" rows="1" placeholder="Contá cómo te fue con ${esc(p.nombre || 'el vendedor')}" aria-label="Comentario"></textarea><small class="contador" hidden>0/300</small></label>
+      <div class="acciones"><button class="btn claro" type="button" data-cerrar>Ahora no</button><button class="btn azul" type="button" id="ccOk" disabled>${ico('globo')}Comentar</button></div>`, { etiqueta: 'Calificá ' + nom });
+    const ta = $('#ccTx', d), ok = $('#ccOk', d), cont = $('.contador', d), er = $('.error', d);
     const pintar = () => { $$('[data-est]', d).forEach(b => { const i = +b.dataset.est; b.classList.toggle('on', i <= n); b.setAttribute('aria-checked', i === n); }); $('.est-txt', d).textContent = TXT[n] || 'Elegí de 1 a 5 estrellas'; };
-    d.addEventListener('click', e => { const b = e.target.closest('[data-est]'); if (b) { n = +b.dataset.est; pintar(); } });
-    $('#ccOk', d).onclick = async e => {
-      const er = $('.error', d), tx = $('#ccTx', d).value.trim(); er.hidden = true;
-      if (!tx) { er.textContent = 'Escribí un comentario corto sobre tu experiencia.'; er.hidden = false; $('#ccTx', d).focus(); return; }
-      e.currentTarget.disabled = true;
+    const revisar = () => { const k = [...ta.value].length; cont.textContent = `${k}/300`; cont.hidden = k < 250; ok.disabled = !ta.value.trim() || !n; };
+    d.addEventListener('click', e => { const b = e.target.closest('[data-est]'); if (b) { n = +b.dataset.est; pintar(); revisar(); } });
+    ta.oninput = () => { er.hidden = true; ta.style.height = 'auto'; ta.style.height = Math.min(140, Math.max(42, ta.scrollHeight + 2)) + 'px'; revisar(); };
+    ok.onclick = async () => {
+      const tx = ta.value.trim(); er.hidden = true;
+      if (!tx) { er.textContent = 'Escribí un comentario corto sobre tu experiencia.'; er.hidden = false; ta.focus(); return; }
+      ok.disabled = true;
       try { const x = await api('POST', `/perfil/${q(p.id)}/comentarios`, { texto: tx, estrellas: n }); d.close(); toast(x.actualizada ? 'Calificación actualizada' : '¡Gracias por calificar!'); }
-      catch (y) { e.currentTarget.disabled = false; er.textContent = y.message; er.hidden = false; }
+      catch (y) { ok.disabled = false; er.textContent = y.message; er.hidden = false; }
     };
-    pintar(); $('#ccTx', d).focus({ preventScroll: true });
+    pintar(); revisar(); ta.focus({ preventScroll: true });
   }
   function cabeceraMarca(o) {
     const { p, sub, mg, mio, seguir, obj } = o;
@@ -3628,7 +3639,7 @@ if (window.RED_PAGINA === 'red') {
   function graficoLineas(series, dias, desde) {
     const max = Math.max(1, ...series.flatMap(s => s.datos)), W = 300, H = 80, paso = W / Math.max(1, dias - 1);
     const pts = d => d.map((v, i) => `${(i * paso).toFixed(1)},${(H - 3 - v / max * (H - 8)).toFixed(1)}`).join(' ');
-    return `<figure class="graf"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Interacciones por día">${[.33, .66].map(k => `<line x1="0" x2="${W}" y1="${(H * k).toFixed(1)}" y2="${(H * k).toFixed(1)}" stroke="var(--borde)" stroke-dasharray="3 4"/>`).join('')}${series.map(s => `<polyline points="${pts(s.datos)}" fill="none" stroke="${s.color}" stroke-width="3" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>`).join('')}</svg>${etiquetasDias(dias, desde)}
+    return `<figure class="graf"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Interacciones por día">${[.33, .66].map(k => `<line x1="0" x2="${W}" y1="${(H * k).toFixed(1)}" y2="${(H * k).toFixed(1)}" stroke="var(--borde)" stroke-dasharray="3 4"/>`).join('')}<line x1="0" x2="${W}" y1="${H - 3}" y2="${H - 3}" stroke="#c9ced6" stroke-width="1" vector-effect="non-scaling-stroke"/>${series.slice().sort((a, b) => a.datos.reduce((n, v) => n + v, 0) - b.datos.reduce((n, v) => n + v, 0)).map(s => `<polyline points="${pts(s.datos)}" fill="none" stroke="${s.color}" stroke-width="1" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round" shape-rendering="geometricPrecision"/>`).join('')}</svg>${etiquetasDias(dias, desde)}
       <figcaption class="graf-ref">${series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.nombre)}</span>`).join('')}</figcaption></figure>`;
   }
   const listaBarras = (l, valor, texto) => { const max = Math.max(1, ...l.map(valor)); return `<ol class="lb">${l.map(x => `<li><span class="lb-n">${esc(x.nombre)}</span><span class="lb-v">${texto(x)}</span><i style="width:${(valor(x) / max * 100).toFixed(1)}%"></i></li>`).join('')}</ol>`; };
@@ -3653,7 +3664,7 @@ if (window.RED_PAGINA === 'red') {
         ${panelRW ? '<a class="btn verde ancho" style="margin-top:12px" href="https://gestion.revendeways.shop" target="_blank" rel="noopener">Panel de Revende Ways</a>' : ''}</section>
       <section class="caja est"><div class="est-cab"><h2>${ico('corazon')}Interacciones</h2><span class="sub">${esc(per)}</span></div>
         ${kpis([['Me gusta', nAR(it.meGusta.total)], ['Comentarios', nAR(it.comentarios.total)], ['Compartidos', nAR(it.compartidos.total)], ['Seguidores', nAR(it.seguidores.total), 'verde'], ['Te buscan', nAR(it.teBuscan.total)], ['Guardados', nAR(r.guardados)]])}
-        ${['meGusta', 'comentarios', 'compartidos', 'seguidores'].some(k => it[k].total) ? graficoLineas([{ nombre: 'Me gusta', color: COL.rosa, datos: it.meGusta.porDia }, { nombre: 'Comentarios', color: COL.azul, datos: it.comentarios.porDia }, { nombre: 'Compartidos', color: COL.ambar, datos: it.compartidos.porDia }, { nombre: 'Seguidores', color: COL.verde, datos: it.seguidores.porDia }], r.dias, r.desde) : nada}</section>
+        ${['meGusta', 'comentarios', 'compartidos', 'seguidores'].some(k => it[k].total) ? graficoLineas([{ nombre: 'Me gusta', color: '#E60023', datos: it.meGusta.porDia }, { nombre: 'Comentarios', color: '#0066FF', datos: it.comentarios.porDia }, { nombre: 'Compartidos', color: '#FFA500', datos: it.compartidos.porDia }, { nombre: 'Seguidores', color: '#1B9E4B', datos: it.seguidores.porDia }], r.dias, r.desde) : nada}</section>
       <section class="caja est"><div class="est-cab"><h2>${ico('estrella')}Publicaciones destacadas</h2></div>
         ${r.topPubs.length ? `<div class="est-pubs">${r.topPubs.map(p => `<div class="est-pub">${p.foto ? `<img src="${imagen(p.foto)}" alt="" loading="lazy">` : '<span class="est-sinfoto"></span>'}<span class="est-pub-tx"><span class="est-pub-t">${esc(p.titulo)}</span><span class="est-pub-n"><span>${ico('corazon')}${nAR(p.meGusta)}</span><span>${ico('globo')}${nAR(p.comentarios)}</span><span title="Vistas y compras">${ico('ojo')}${nAR(p.vistas)}</span></span></span><a class="btn borde-azul mini-b" href="#/publicacion/${esc(p.id)}">Abrir</a></div>`).join('')}</div>` : nada}</section>`;
     if (cajaW) cajaW.innerHTML = `<section class="caja est"><div class="est-cab"><h2>${ico('globo')}Ventas por WhatsApp</h2><span class="sub">${esc(per)}</span></div>
