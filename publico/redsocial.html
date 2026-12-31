@@ -1175,6 +1175,22 @@ dialog.exito-pub h2 { font-size: 17px; margin: 8px 0 0; text-align: center; }
 .exito-ic .ok-t { stroke-dasharray: 40; stroke-dashoffset: 40; animation: okTrazo .3s .4s ease-out forwards; }
 @keyframes okTrazo { to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) { .exito-ic .ok-c, .exito-ic .ok-t { animation: none; stroke-dashoffset: 0; } }
+.cinta-tit.cinta-sec { background: var(--sup); color: var(--texto); border: 1px solid var(--borde); border-radius: 4px; padding: 10px 14px; margin: 0 0 12px; font-size: 15.5px; line-height: 1.3; }
+.cinta-tit.cinta-sec::before, .cinta-tit.cinta-sec::after { height: 3px; background: #22c55e; }
+.vc-bloque .cinta-sec, .bx-bloque .cinta-sec { margin-bottom: 10px; } .bx-bloque .bx-sub { text-align: center; }
+.est-cab { position: relative; overflow: hidden; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px 8px; text-align: center;
+  background: var(--sup); border: 1px solid var(--borde); border-radius: 4px; padding: 10px 14px; margin: 0 0 12px; }
+.est-cab::before, .est-cab::after { content: ''; position: absolute; height: 3px; width: 50%; background: #22c55e; }
+.est-cab::before { top: 0; left: 0; clip-path: polygon(0 0, 100% 0, 96% 100%, 0 100%); } .est-cab::after { bottom: 0; right: 0; clip-path: polygon(4% 0, 100% 0, 100% 100%, 0 100%); }
+.est-cab h2 { position: relative; z-index: 1; display: inline; font-size: 15.5px; font-weight: 800; line-height: 1.3; color: var(--texto); margin: 0; } .est-cab h2 .ico { display: none; }
+.est-cab .sub { position: relative; z-index: 1; font-size: 12.5px; font-weight: 600; line-height: 1.3; color: var(--texto2); white-space: nowrap; }
+.est-cab .sub::before { content: '· '; }
+.div-azul { border: 0; height: 2px; background: var(--azul); border-radius: 2px; margin: 2px 0 14px; } @media (max-width: 640px) { .div-azul { margin-inline: 12px; } }
+.graf-ref { flex-wrap: nowrap; justify-content: center; gap: 0 10px; white-space: nowrap; font-size: 11.5px; } .graf-ref span { gap: 4px; min-width: 0; }
+@media (max-width: 420px) { .graf-ref { gap: 0 7px; font-size: 10.5px; letter-spacing: -.01em; } .graf-ref i { width: 8px !important; } }
+@media (max-width: 340px) { .graf-ref { gap: 0 5px; font-size: 9.8px; } }
+@media (max-width: 380px) { .est-cab { padding: 10px 10px; gap: 2px 6px; } .est-cab h2 { font-size: 14.5px; } .est-cab .sub { font-size: 11.5px; } }
+@media (max-width: 380px) { .ped-tabs:not(.sv-tabs):not(.mc-tabs) { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.15fr) minmax(0, .95fr); } .ped-tabs:not(.mc-tabs) button { font-size: 12px; letter-spacing: -.01em; padding: 0 2px; } .ped-tabs:not(.mc-tabs) button b { padding: 0 4px; min-width: 16px; } }
 </style>
 <link rel="icon" type="image/png" href="/wayshop.png">
 <link rel="apple-touch-icon" href="/wayshop.png">
@@ -1994,7 +2010,7 @@ if (window.RED_PAGINA === 'red') {
     if (!haySig()) quitar();
   }
   async function bloqueExperiencia(b) {
-    b.innerHTML = `<section class="caja bx-bloque"><h2 class="un">Compartí tu experiencia</h2><p class="sub bx-sub">Lo más destacado de los últimos días</p><div class="bx-carril"><div class="cargando chico"></div></div><div class="bloque-pie"><a class="btn-mini" href="#/feed" data-ir-feed>Ir al Feed${ico('derecha')}</a></div></section>`;
+    b.innerHTML = `<section class="caja bx-bloque"><h2 class="cinta-tit cinta-sec"><span>Compartí tu experiencia</span></h2><p class="sub bx-sub">Lo más destacado de los últimos días</p><div class="bx-carril"><div class="cargando chico"></div></div><div class="bloque-pie"><a class="btn-mini" href="#/feed" data-ir-feed>Ir al Feed${ico('derecha')}</a></div></section>`;
     try {
       const r = await api('GET', '/inicio?zona=recientes&km=pais'); const l = r.publicaciones.slice(0, 6);
       const fotoP = p => (p.fotos || [])[0] || ((p.propios || [])[0] || {}).imagen || ((p.productos || [])[0] || {}).imagen || (p.combo && p.combo.imagen) || '';
@@ -2072,7 +2088,7 @@ if (window.RED_PAGINA === 'red') {
     document.title = 'Vendedores cerca tuyo · Wayshop';
     let rango = 'ciudad'; try { rango = localStorage.getItem('red_rango_v') || 'ciudad'; } catch (_) {}
     if (!PASOS_KM.includes(rango)) rango = 'ciudad';
-    vista.innerHTML = `<h1 class="titulo-pag">Vendedores cerca tuyo</h1><section class="caja feed-cab vt-cab">
+    vista.innerHTML = `<h1 class="cinta-tit cinta-feed"><span>Vendedores cerca tuyo</span></h1><section class="caja feed-cab vt-cab">
       <div class="rango-cab" style="margin-top:0"><label class="rotulo" for="rangoV" style="margin:0">¿Hasta qué distancia querés ver?</label><output id="rangoVv" for="rangoV"></output></div>
       <input class="rango-km" type="range" id="rangoV" min="0" max="${PASOS_KM.length - 1}" step="1" value="${PASOS_KM.indexOf(rango)}">
       <div class="rango-ext" aria-hidden="true"><span>Mi ciudad</span><span>Todo el país</span></div><p class="dato" id="notaV" style="margin-top:8px"></p></section><div id="lista"><div class="cargando"></div></div>`;
@@ -3523,8 +3539,9 @@ if (window.RED_PAGINA === 'red') {
     const cats = [...(yo.esVendedor && yo.perfilVendedor ? [[yo.perfilVendedor, 'Revende Ways']] : []), [c.perfilId, yo.esVendedor ? 'Productos propios' : 'Mi catálogo']];
     const M = [['Publicaciones', n.publicaciones], ['Productos', n.productos], ['Sin stock', n.sinStock], ['Me gusta', n.meGusta], ['Comentarios', n.comentarios], ['Consultas', n.consultas], ['Te buscan', n.oportunidades], ['Compartidos', n.compartidos]];
     panelRW = !!r.esVendedorRW;
-    vista.innerHTML = `<h1 class="titulo-pag">Panel de gestión</h1>
+    vista.innerHTML = `<h1 class="cinta-tit cinta-feed"><span>Panel de gestión</span></h1>
       <section class="caja pedidos-panel" id="pedidosPanel"><div class="est-cab"><h2>${ico('pedido')}Pedidos recibidos</h2></div>${listaPedidosHTML()}</section>
+      <hr class="div-azul" aria-hidden="true">
       <div class="est-periodo" role="group" aria-label="Período de las estadísticas">${PERIODOS.map(([d, t]) => `<button type="button" data-dias="${d}" aria-pressed="${d === 30}">${t}</button>`).join('')}</div><div id="estad"><div class="cargando"></div></div>
       <section class="caja"><div class="est-cab"><h2>${ico('tienda')}Mis Tiendas</h2></div>${kpis(M.map(([tx, v]) => [tx, nAR(v)]))}<div class="cat-filas" style="margin-top:10px">${cats.map(([id, tx]) => `<div class="cat-fila"><button class="cat-fila-n" type="button" data-estetica="${esc(id)}" aria-label="Editar la estética de ${tx}">${ico('catalogo')}<span class="cf-t"><span>${tx}</span><small>Tocá para editar</small></span></button><div class="cat-fila-b"><button class="btn borde-azul chico" type="button" data-compartir-cat="${esc(id)}" data-n="${esc(tx)}" data-foto="${esc(c.foto || '')}" aria-label="Compartir ${tx}">${ico('compartir')}<span class="lg">Compartir</span></button></div></div>`).join('')}</div></section>
       <div id="estadW"></div>`;
@@ -3948,7 +3965,7 @@ if (window.RED_PAGINA === 'red') {
 
   async function lateral() {
     if (!yo.cuenta) { $('#lateral').innerHTML = `<section class="caja"><h2>Entrá para ver más</h2><p class="sub" style="margin:4px 0 14px;text-wrap:balance">Con tu cuenta podés buscar, ver perfiles y tiendas, y comprar. Si sos usuario de Revende Ways, vinculá tu cuenta iniciando sesión con el mismo correo y contraseña, o con Google.</p><div class="accesos">${accesos()}</div></section><section class="caja" style="margin-top:14px;border-color:var(--verde)"><h2>¿Todavía no tenés qué vender?</h2><p class="sub" style="margin:4px 0 14px">Registrate en Revende Ways y arrancá tu propio negocio independiente con nuestros productos.</p><img src="/revende.png" alt="Revende Ways — Elegí tu camino, emprendé a tu manera" style="width:100%;height:auto;display:block;margin:0 0 14px;"><a class="btn verde ancho" href="${esc(C.urlRevendeWays)}" target="_blank" rel="noopener">Quiero vender</a></section>`; return; }
-    try { const { vendedores } = await api('GET', '/vendedores'); lateralVend = `<section class="caja vc-bloque"><h2 class="un">Vendedores cerca tuyo</h2>${vendedores.length ? `<div class="lista" style="margin-top:8px">${vendedores.slice(0, 5).map(filaVendedor).join('')}</div>` : '<p class="sub vc-vacio">Todavía no hay otros vendedores cerca tuyo.</p>'}<div class="bloque-pie"><a class="btn-mini" href="#/vendedores">Ver todos${ico('derecha')}</a></div></section>`; pintarLateral(); } catch (_) {}
+    try { const { vendedores } = await api('GET', '/vendedores'); lateralVend = `<section class="caja vc-bloque"><h2 class="cinta-tit cinta-sec"><span>Vendedores cerca tuyo</span></h2>${vendedores.length ? `<div class="lista" style="margin-top:8px">${vendedores.slice(0, 5).map(filaVendedor).join('')}</div>` : '<p class="sub vc-vacio">Todavía no hay otros vendedores cerca tuyo.</p>'}<div class="bloque-pie"><a class="btn-mini" href="#/vendedores">Ver todos${ico('derecha')}</a></div></section>`; pintarLateral(); } catch (_) {}
   }
   let lateralVend = '';
   function pintarLateral() {
