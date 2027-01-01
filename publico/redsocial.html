@@ -1226,6 +1226,16 @@ body { zoom: var(--z); }
   .marco > .lateral { justify-self: start; }
   .marco:has(.lateral #lateral:empty) > main { max-width: min(1000px, 100%); }
 }
+.lado-izq { display: none; }
+.promo-lat.solo-pc { display: none; }
+@media (min-width: 1000px) and (max-width: 1199px) { .promo-lat.solo-pc { display: block; margin: 0 0 14px !important; } }
+@media (min-width: 1200px) {
+  .marco:has(#lateral:not(:empty)) > .lado-izq:has(#ladoIzq:not(:empty)) { display: block; grid-column: 1; grid-row: 1; justify-self: end; width: min(var(--lado), 100%); padding-top: 14px; }
+  .lado-izq > div { position: sticky; top: calc(var(--barra) + 16px); }
+  .lado-izq .promo-vender { margin-top: 0 !important; }
+  .marco:has(#lateral:not(:empty)):has(#ladoIzq:not(:empty)) .promo-lat { display: none; }
+}
+.modo-compartido .lado-izq { display: none !important; }
 .ep-pie .avatar.grande { position: relative; z-index: 2; }
 </style>
 <link rel="icon" type="image/png" href="/wayshop.png">
@@ -1243,6 +1253,7 @@ body { zoom: var(--z); }
 <div class="marco">
   <main id="vista" tabindex="-1"><div class="cargando"></div><div class="cargando"></div></main>
   <aside class="lateral"><div id="lateral"></div></aside>
+  <aside class="lado-izq"><div id="ladoIzq"></div></aside>
 </div>
 <footer class="banner-vender"><div class="bv-verde"><span class="bv-logo" aria-hidden="true">W<img src="wayshop.png" alt="" onerror="this.remove()"></span><p class="bv-lema">La red social que te conecta con lo que buscás.</p></div><p class="bv-legal"><a href="https://terminosclientes.tuweb.workers.dev/" target="_blank" rel="noopener">Términos y condiciones</a><a href="https://terminosclientes.tuweb.workers.dev/" target="_blank" rel="noopener">Política de privacidad</a></p></footer>
 </template>
@@ -4032,15 +4043,18 @@ if (window.RED_PAGINA === 'red') {
     $('.btn.verde', d).focus();
   }
 
+  const promoVender = clase => `<section class="caja promo-vender ${clase}" style="margin-top:14px;border-color:var(--verde)"><h2>¿Todavía no tenés qué vender?</h2><p class="sub" style="margin:4px 0 14px">Registrate en Revende Ways y arrancá tu propio negocio independiente con nuestros productos.</p><img src="/revende.png" alt="Revende Ways — Elegí tu camino, emprendé a tu manera" style="width:100%;height:auto;display:block;margin:0 0 14px;"><a class="btn verde ancho" href="${esc(C.urlRevendeWays)}" target="_blank" rel="noopener">Quiero vender</a></section>`;
   async function lateral() {
-    if (!yo.cuenta) { $('#lateral').innerHTML = `<section class="caja"><h2>Entrá para ver más</h2><p class="sub" style="margin:4px 0 14px;text-wrap:balance">Con tu cuenta podés buscar, ver perfiles y tiendas, y comprar. Si sos usuario de Revende Ways, vinculá tu cuenta iniciando sesión con el mismo correo y contraseña, o con Google.</p><div class="accesos">${accesos()}</div></section><section class="caja" style="margin-top:14px;border-color:var(--verde)"><h2>¿Todavía no tenés qué vender?</h2><p class="sub" style="margin:4px 0 14px">Registrate en Revende Ways y arrancá tu propio negocio independiente con nuestros productos.</p><img src="/revende.png" alt="Revende Ways — Elegí tu camino, emprendé a tu manera" style="width:100%;height:auto;display:block;margin:0 0 14px;"><a class="btn verde ancho" href="${esc(C.urlRevendeWays)}" target="_blank" rel="noopener">Quiero vender</a></section>`; return; }
+    if (!yo.cuenta) { $('#lateral').innerHTML = `<section class="caja"><h2>Entrá para ver más</h2><p class="sub" style="margin:4px 0 14px;text-wrap:balance">Con tu cuenta podés buscar, ver perfiles y tiendas, y comprar. Si sos usuario de Revende Ways, vinculá tu cuenta iniciando sesión con el mismo correo y contraseña, o con Google.</p><div class="accesos">${accesos()}</div></section>${promoVender('promo-lat')}`; return; }
     try { const { vendedores } = await api('GET', '/vendedores'); lateralVend = `<section class="caja vc-bloque"><h2 class="cinta-tit cinta-sec"><span>Vendedores cerca tuyo</span></h2>${vendedores.length ? `<div class="lista" style="margin-top:8px">${vendedores.slice(0, 5).map(filaVendedor).join('')}</div>` : '<p class="sub vc-vacio">Todavía no hay otros vendedores cerca tuyo.</p>'}<div class="bloque-pie"><a class="btn-mini" href="#/vendedores">Ver todos${ico('derecha')}</a></div></section>`; pintarLateral(); } catch (_) {}
   }
   let lateralVend = '';
   function pintarLateral() {
+    const v = (location.hash || '#/').split('/')[1] || '', izq = $('#ladoIzq');
+    const promo = ['', 'inicio'].includes(v) && !yo.esVendedor && !!(yo.cuenta || $('#lateral').innerHTML);
+    if (izq) { const h = promo ? promoVender('') : ''; if (izq.innerHTML !== h) izq.innerHTML = h; }
     if (!yo.cuenta) return;
-    const v = (location.hash || '#/').split('/')[1] || '';
-    const html = ['', 'inicio', 'feed', 'buscar'].includes(v) ? lateralVend : '', l = $('#lateral');
+    const html = ['', 'inicio', 'feed', 'buscar'].includes(v) ? (promo ? promoVender('promo-lat solo-pc') : '') + lateralVend : '', l = $('#lateral');
     if (l && l.innerHTML !== html) l.innerHTML = html;
     $$('.bloque-a').forEach(b => { if (lateralVend && !b.innerHTML) b.innerHTML = lateralVend; });
   }
