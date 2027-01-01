@@ -1,4 +1,5 @@
 import { importarCatalogo } from './catalogo_tienda.js';
+import { enviarPush, endpointValido } from './webpush.js';
 
 const MIN = 60 * 1000;
 const DIA = 24 * 60 * MIN;
@@ -42,6 +43,20 @@ const CATS_DE_TIENDA = {
 const TALLES_INDUMENTARIA = { hombre: ['S', 'M', 'L', 'XL'], mujer: ['XS', 'S', 'M', 'L'] };
 
 const catsDeTienda = t => CATS_DE_TIENDA[t] || [t];
+const PAGINA_COMBO_RW = { calzados: 'index.html', perfumes: 'index.html', belleza: 'index.html', belleza_maquillaje: 'index.html', belleza_perfume: 'index.html',
+  bazar: 'mas-categorias.html', bazar_bazar: 'mas-categorias.html', bazar_melamina: 'mas-categorias.html', jugueteria: 'mas-categorias.html',
+  jugueteria_juguetes: 'mas-categorias.html', jugueteria_peluches: 'mas-categorias.html', libreria: 'mas-categorias.html', electronicos: 'mas-categorias.html',
+  multishop: 'mas-categorias.html', lenceria: 'lenceria.html', indumentaria: 'indumentaria.html', suplementos: 'suplementos.html' };
+function enlaceActualizarCombo(id, cat, productos) {
+  const c = String(cat || '');
+  let pagina = PAGINA_COMBO_RW[c] || 'index.html';
+  if (c === 'multishop') pagina = (productos || []).some(x => /^[a-z]+:\d+$/.test(String(x && x.id))) ? 'index.html' : 'mas-categorias.html';
+  return 'https://revendeways.shop/' + pagina + '?rwCombo=' + encodeURIComponent(String(id || '')) + '&rwCat=' + encodeURIComponent(c);
+}
+const PREFIJOS_MULTISHOP = { belleza: ['belleza_maquillaje', 'belleza_perfume'], perfumes: ['perfumes'], bazar: ['bazar_bazar', 'bazar_melamina'],
+  jugueteria: ['jugueteria_juguetes', 'jugueteria_peluches'], libreria: ['libreria'], electronicos: ['electronicos'] };
+const idNumero = id => Number(String(id == null ? '' : id).split(':').pop());
+const fotoGuardada = f => { const s = String(f || '').trim(); if (/^https:\/\/[^\s"'<>]+$/i.test(s)) return s; if (/^[\w./-]+\.(png|jpe?g|webp|gif)$/i.test(s) && !s.includes('..')) return 'https://revendeways.shop/' + s.replace(/^\/+/, ''); return ''; };
 const listaDeCat = c => (c === 'belleza_perfume' ? 'perfumes' : c);
 let nombresVivos = {};
 const nombreCat = c => nombresVivos[c] || CATEGORIAS[c] || String(c || '').replace(/[_-]+/g, ' ');
@@ -179,6 +194,49 @@ function promoDe(usuario, tienda, cat) {
   const promo = p[tienda] || p[cat];
   return promo && typeof promo === 'object' && promo.activo !== false && rangosDe(promo).some(r => r.porcentaje > 0) ? promo : null;
 }
+function regaloDe(usuario, tienda) {
+  const p = (usuario && usuario.promocionesTienda) || {}, promo = p[tienda];
+  const g = promo && typeof promo === 'object' && promo.activo !== false ? promo.gift : null;
+  if (!g || typeof g !== 'object' || !(num(g.condicionDe) > 0)) return null;
+  const desde = Math.max(0, num(g.regaloDe)), hasta = num(g.regaloHasta) > 0 ? num(g.regaloHasta) : 0;
+  return { nombre: limpio(promo.nombre, 80) || 'Producto de regalo', condicionDe: num(g.condicionDe), regaloDe: desde, regaloHasta: hasta };
+}
+function detallePromo(usuario, tienda) {
+  const promo = promoDe(usuario, tienda, tienda), regalo = regaloDe(usuario, tienda);
+  if (!promo && !regalo) return null;
+  return { nombre: limpio((promo && promo.nombre) || (regalo && regalo.nombre), 80) || 'Promoción',
+    rangos: promo ? rangosDe(promo).filter(r => r.porcentaje > 0).slice(0, 10).map(r => ({ de: num(r.de), hasta: Number.isFinite(r.hasta) ? r.hasta : 0, porcentaje: num(r.porcentaje) })) : [],
+    regalo };
+}
+const SLUG_TIENDA = /^[a-z0-9][a-z0-9-]{2,90}$/i;
+const SUBCATEGORIAS_RW = { belleza: ['belleza_maquillaje', 'belleza_perfume'] };
+const rutaYSub = t => (t === 'belleza_maquillaje' ? { cat: 'belleza', sub: 'maquillaje' } : t === 'belleza_perfume' ? { cat: 'belleza', sub: 'perfume' } : { cat: t, sub: null });
+const conRangosORegalo = p => !!(p && typeof p === 'object' && (Array.isArray(p.rangos) || p.gift));
+function configEnlaceRW(u, t) {
+  const all = (u && u.configTiendaAll) || {}, manual = (u && u.preciosManualCat) || {}, promos = (u && u.promocionesTienda) || {};
+  const cfgFull = all[t] && typeof all[t] === 'object' ? { ...all[t] } : {};
+  const colores = (u && u.coloresTiendaPorCat) || {}, extra = (u && u.coloresExtraTienda) || {};
+  if (colores[t]) cfgFull.colorTienda = colores[t];
+  if (extra[t]) cfgFull._coloresExtra = extra[t];
+  if (manual[t] && typeof manual[t] === 'object' && Object.keys(manual[t]).length) cfgFull._preciosManual = manual[t];
+  const promo = conRangosORegalo(promos[t]) ? promos[t] : null;
+  const subs = SUBCATEGORIAS_RW[t];
+  if (subs && subs.length) {
+    const cps = {}, pms = {}, prs = {};
+    subs.forEach(sk => { if (all[sk]) cps[sk] = all[sk]; if (manual[sk] && Object.keys(manual[sk]).length) pms[sk] = manual[sk]; if (conRangosORegalo(promos[sk])) prs[sk] = promos[sk]; });
+    if (Object.keys(cps).length) cfgFull._configPorSub = cps;
+    if (Object.keys(pms).length) cfgFull._preciosManualPorSub = pms;
+    if (Object.keys(prs).length) cfgFull._promoPorSub = prs;
+  }
+  const { cat, sub } = rutaYSub(t);
+  if (sub) cfgFull._sub = sub;
+  return { cat, cfg: cfgFull, promo };
+}
+const slugNuevo = (nombre, apellido) => {
+  const n = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const a = n(apellido), b = n(nombre) || 'tienda';
+  return (a ? b + '-' + a : b) + '-' + (100000 + Math.floor(Math.random() * 900000));
+};
 function precioManual(usuario, cat, id) {
   const m = usuario && usuario.preciosManualCat && usuario.preciosManualCat[cat];
   return m && !vacio(m[id]) ? num(m[id]) : null;
@@ -299,8 +357,25 @@ function crearApp(deps) {
     return { cats, stock: stock || {}, variantes: variantes || {}, preciosVariantes: preciosVariantes || {}, ocultas: vivo.ocultas || [], extras: vivo.extras || [] };
   });
   const productoDe = (ctx, cat, id) => { const l = ctx.cats[listaDeCat(cat)]; return l ? l.get(Number(id)) : undefined; };
+  function faltantesDeCombo(ctx, u, tienda, productos) {
+    return (productos || []).filter(x => {
+      const e = buscarEnTienda(ctx, tienda, x.id, x.nombre);
+      return !e || !e.prod || e.prod.eliminado || !catsDeTienda(tienda).includes(e.cat) || !hayStock(ctx, u, e.cat, e.prod.id);
+    }).map(x => limpio(x.nombre, 140) || 'Producto');
+  }
   function buscarEnTienda(ctx, tienda, id, nombre) {
     let posible = null;
+    const m = /^([a-z]+):(\d+)$/.exec(String(id == null ? '' : id));
+    if (m) {
+      const cats = (PREFIJOS_MULTISHOP[m[1]] || [m[1]]).filter(c => catsDeTienda(tienda).includes(c));
+      for (const cat of cats) {
+        const p = productoDe(ctx, cat, m[2]);
+        if (!p) continue;
+        if (!nombre || clave(p.nombre) === clave(nombre)) return { cat, prod: p };
+        posible = posible || { cat, prod: p };
+      }
+      return posible;
+    }
     for (const cat of catsDeTienda(tienda)) {
       const p = productoDe(ctx, cat, id);
       if (!p) continue;
@@ -339,6 +414,20 @@ function crearApp(deps) {
       .filter(t => !bajas.has(t) && !ctx.ocultas.includes(t))
       .map(t => ({ id: t, nombre: usuario.configTiendaAll[t].nombreTienda || nombreCat(t), categoria: nombreCat(t),
         activa: tieneMargen(usuario.configTiendaAll[t]) || catsDeTienda(t).some(c => tieneMargen(usuario.configTiendaAll[c])) }));
+  }
+  async function enlaceTiendaRW(uid, usuario, tienda) {
+    const cod = String((usuario && usuario.codigoVendedor) || '').trim();
+    const consultas = [bd.consultar('slugs', { donde: { uid }, limite: 100 })];
+    if (cod) for (const c of new Set([cod, cod.toUpperCase()])) consultas.push(bd.consultar('slugs', { donde: { codigoVendedor: c }, limite: 100 }));
+    const docs = (await Promise.all(consultas)).flat();
+    const vistos = new Set(), cats = new Set([tienda, ...catsDeTienda(tienda)]), ruta = rutaYSub(tienda);
+    const l = docs.filter(d => {
+      if (vistos.has(d.id)) return false; vistos.add(d.id);
+      const x = d.datos || {}, cfg = x.cfg && typeof x.cfg === 'object' ? x.cfg : {};
+      const deEstaTienda = ruta.sub ? x.cat === ruta.cat && cfg._sub === ruta.sub : cats.has(x.cat) && !cfg._sub;
+      return SLUG_TIENDA.test(d.id) && deEstaTienda && cfg._producto == null && (x.uid === uid || (cod && String(x.codigoVendedor || '').toUpperCase() === cod.toUpperCase()));
+    }).sort((a, b) => num(b.datos.creadoEn) - num(a.datos.creadoEn));
+    return l.length ? 'https://revendeways.shop/tienda.html?s=' + encodeURIComponent(l[0].id) : '';
   }
   const aprox = n => Math.round(Number(n) * 100) / 100;
   const marca = t => { let h = 5381; for (const c of t) h = (h * 33 ^ c.charCodeAt(0)) >>> 0; return h.toString(36); };
@@ -451,12 +540,12 @@ function crearApp(deps) {
   }
   async function devolverDisponible(pub, unidades) {
     await bd.sumar('publicaciones/' + pub.id, { quedan: unidades });
-    memo.borrar('recientes'); memo.borrar('pub:' + pub.id);
+    memo.borrar('recientes'); memo.borrar('datosVendedores'); memo.borrar('pub:' + pub.id);
   }
   async function reservarDisponible(pub, unidades) {
     if (!pub || pub.dispModo !== 'cantidad') return false;
     const r = await bd.sumar('publicaciones/' + pub.id, { quedan: -unidades });
-    memo.borrar('recientes'); memo.borrar('pub:' + pub.id);
+    memo.borrar('recientes'); memo.borrar('datosVendedores'); memo.borrar('pub:' + pub.id);
     let queda = r && Number.isFinite(r.quedan) ? r.quedan : NaN;
     if (!Number.isFinite(queda)) { const d = await bd.leer('publicaciones/' + pub.id); queda = num(d && d.quedan); }
     if (queda < 0) { await devolverDisponible(pub, unidades); falla(409, 'Se agotó la cantidad disponible', { sinStock: true }); }
@@ -489,7 +578,7 @@ function crearApp(deps) {
     const pv = bajas.has(tienda) ? null : precioVenta(ctx, u, tienda, copia.cat, prod);
     return pv ? { estado: 'ok', ...nada, ...pv } : { estado: 'en_actualizacion', ...nada };
   }
-  const VARIANTES = { talles: 'Talle', colores: 'Color', tamanos: 'Tamaño' };
+  const VARIANTES = { talles: 'Talle', colores: 'Color', tamanos: 'Tamaño', opciones: 'Opción' };
   const largo = s => [...String(s == null ? '' : s)].length;
   const texto1500 = s => String(s == null ? '' : s).replace(/\r/g, '').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 1500);
   function productoPropio(x, perfilId, pid) {
@@ -509,11 +598,22 @@ function crearApp(deps) {
     }
     return { pid: pid || azar(8), nombre, descripcion: texto1500(x.descripcion), caracteristicas, variantes, precio, antes, fotos, agotado: false };
   }
+  const DURACIONES = { corto: 3, medio: 5, largo: 8 };
+  function servicioPropio(x, perfilId, pid) {
+    x = x && typeof x === 'object' ? x : {};
+    const categoria = limpio(x.categoria, 60);
+    if (largo(categoria) < 2) falla(400, 'Elegí la categoría del servicio', { campo: 'categoria' });
+    if (!fotosPropias(x.fotos, perfilId, 4).length) falla(400, 'Agregá una imagen del servicio', { campo: 'fotos' });
+    if (largo(limpio(x.nombre, 140)) < 2) falla(400, 'Escribí el título del servicio', { campo: 'nombre' });
+    const base = productoPropio({ ...x, antes: 0, caracteristicas: [], variantes: { tipo: 'opciones', opciones: x.opciones } }, perfilId, pid);
+    return { ...base, servicio: { categoria, modo: x.modo === 'm2' ? 'm2' : 'fijo', duracion: DURACIONES[x.duracion] ? x.duracion : 'medio' } };
+  }
+  const pesoServicio = (x, m2) => (DURACIONES[x.servicio.duracion] || 5) + (x.servicio.modo === 'm2' ? Math.min(4, Math.ceil(num(m2) / 50)) : 0);
   const sinStockDe = x => (x.variantes ? (x.sinStock || []).filter(o => x.variantes.opciones.includes(o)) : []);
   const propioPublico = x => {
     const sin = sinStockDe(x), todasAgotadas = !!x.variantes && sin.length >= x.variantes.opciones.length;
     return { pid: x.pid, nombre: x.nombre, descripcion: x.descripcion || '', caracteristicas: x.caracteristicas || [], variantes: x.variantes ? { ...x.variantes, sinStock: sin } : null,
-      precio: x.precio, antes: x.antes || 0, pct: x.antes > x.precio ? Math.round((1 - x.precio / x.antes) * 100) : 0, imagen: (x.fotos || [])[0] || '', fotos: x.fotos || [], estado: x.agotado || todasAgotadas ? 'sin_stock' : 'ok' };
+      precio: x.precio, antes: x.antes || 0, pct: x.antes > x.precio ? Math.round((1 - x.precio / x.antes) * 100) : 0, imagen: (x.fotos || [])[0] || '', fotos: x.fotos || [], estado: x.agotado || todasAgotadas ? 'sin_stock' : 'ok', ...(x.servicio ? { servicio: x.servicio } : {}) };
   };
   async function autorDeVenta(req, comoVendedor) {
     if (comoVendedor) {
@@ -542,7 +642,7 @@ function crearApp(deps) {
       if (l.length) salida.ultimosMG = l;
     }
     { const col = autor && autor.estetica && autor.estetica.colores; if (col && Object.keys(col).length) salida.colores = col; }
-    if (pub.tipo === 'venta') { salida.propios = (pub.propios || []).map(propioPublico); return salida; }
+    if (pub.tipo === 'venta') { salida.propios = (pub.propios || []).map(propioPublico); if (pub.servicio) salida.servicio = true; return salida; }
     if (pub.autorTipo !== 'vendedor') return salida;
     const [ctx, u] = await Promise.all([contexto(), usuarioRW(pub.uid)]);
     const bajas = await inhabilitadas(pub.uid);
@@ -559,12 +659,13 @@ function crearApp(deps) {
     const vivo = pub.tipo === 'combo' ? await memo.usar('combo:' + pub.uid + ':' + pub.combo.id, 20 * 1000, () => bd.leer(`usuarios/${pub.uid}/combos/${pub.combo.id}`)) : null;
     if (vivo && Array.isArray(vivo.productos) && vivo.productos.length) {
       const ahora = vivo.productos.map(x => {
-        const guardada = copias.find(c => Number(c.id) === Number(x.id));
+        const guardada = copias.find(c => Number(c.id) === idNumero(x.id));
         if (guardada) return guardada;
         const e = buscarEnTienda(ctx, pub.tienda, x.id, x.nombre);
-        return e && e.prod ? { cat: e.cat, id: Number(e.prod.id), nombre: limpio(e.prod.nombre, 140), imagen: fotoDeProducto(e.prod)[0] || '', caracteristicas: [], precio: 0, antes: 0 } : null;
+        return e && e.prod ? { cat: e.cat, id: Number(e.prod.id), nombre: limpio(e.prod.nombre, 140), imagen: fotoDeProducto(e.prod)[0] || '', caracteristicas: [], precio: 0, antes: 0 }
+          : { cat: '', id: idNumero(x.id), nombre: limpio(x.nombre, 140) || 'Producto', imagen: fotoGuardada(x.imagen), caracteristicas: [], precio: num(x.precio), antes: 0 };
       });
-      if (ahora.every(Boolean)) copias = ahora;
+      copias = ahora;
     }
     salida.productos = copias.map(vivoDe);
     if (pub.tipo === 'combo') {
@@ -577,6 +678,12 @@ function crearApp(deps) {
     if (pub.tipo === 'promocion') {
       const promo = promoDe(u, pub.tienda, pub.tienda);
       salida.promocion = { nombre: promo && promo.nombre ? limpio(promo.nombre, 80) : pub.promocion.nombre, activa: !!promo };
+      if (pub.promocion && pub.promocion.regalo) {
+        const regalo = regaloDe(u, pub.tienda);
+        salida.promocion.regalo = { condicionDe: regalo ? regalo.condicionDe : num(pub.promocion.regalo.condicionDe) };
+        salida.promocion.activa = !!regalo;
+        if (/^https:\/\/revendeways\.shop\/tienda\.html\?s=[a-z0-9-]+$/i.test(pub.enlaceTienda || '')) salida.enlaceTienda = pub.enlaceTienda;
+      }
     }
     return salida;
   }
@@ -660,6 +767,19 @@ function crearApp(deps) {
     if (unaVez && !(await bd.crear(`avisosRed/${accion}_${unaVez}_${dePerfil}`, { creadoEn: Date.now() }))) return;
     await bd.guardar('notificacionesRed/' + idReciente(), { uid: paraUid, de: dePerfil, accion, leida: false, creadoEn: Date.now(), ...extra });
   }
+  async function anularAvisos(paraUid, dePerfil, acciones, coincide, unaVez) {
+    if (!paraUid || !dePerfil) return;
+    if (unaVez) await bd.borrar(`avisosRed/${unaVez}_${dePerfil}`);
+    const l = await bd.consultar('notificacionesRed', { donde: { uid: paraUid }, limite: 200 });
+    await Promise.all(l.filter(d => d.datos.de === dePerfil && acciones.includes(d.datos.accion) && !d.datos.anulada && coincide(d.datos))
+      .map(d => bd.guardar('notificacionesRed/' + d.id, { anulada: true, leida: true })));
+  }
+  const mandarPush = deps.enviarPush || ((sub, datos) => enviarPush(env, sub, datos));
+  const idPush = async endpoint => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(endpoint)))].map(b => b.toString(16).padStart(2, '0')).join('');
+  async function empujar(uid, datos) {
+    const l = await bd.consultar('pushRed', { donde: { uid }, limite: 10 });
+    await Promise.all(l.map(async d => { if ((await mandarPush(d.datos, datos)) === 'vencida') await bd.borrar('pushRed/' + d.id); }));
+  }
   const tituloPub = pub => limpio(pub.titulo || (pub.combo && pub.combo.nombre) || (pub.promocion && pub.promocion.nombre) || pub.texto || '', 80);
   async function sumarInteraccion(pub, uid, tipo, puntos) {
     if (!pub || pub.uid === uid) return;
@@ -730,19 +850,88 @@ function crearApp(deps) {
     const m = /^(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)$/.exec(req.headers.get('X-Ubicacion') || '');
     if (m && Math.abs(Number(m[1])) <= 90 && Math.abs(Number(m[2])) <= 180) v.lugar = { ...(v.lugar || {}), lat: aprox(m[1]), lon: aprox(m[2]) };
   }
+  async function puntosParaVos(v, l) {
+    const af = await afinidadDe(v.s && v.s.uid), ahora = Date.now();
+    const sigo = new Set(v.s ? (await bd.consultar('seguidoresRed', { donde: { uid: v.s.uid }, limite: 500 })).map(d => d.datos.seguido) : []);
+    const leCompre = new Set(v.s ? (await bd.consultar('clientesVendedorRed', { donde: { clienteUid: v.s.uid }, limite: 300 })).map(d => d.datos.vendedorPerfil) : []);
+    const miCiudad = v.lugar && v.lugar.ciudadClave, deMiCiudad = {};
+    if (miCiudad) {
+      await precargar([], l.map(p => p.autorId));
+      for (const id of new Set(l.map(p => p.autorId))) { const pf = await perfilPorId(id); deMiCiudad[id] = !!pf && pf.ciudadClave === miCiudad; }
+    }
+    return p => {
+      const edad = Math.max(0, ahora - num(p.creadoEn)), a = af[p.autorId];
+      return (sigo.has(p.autorId) ? 40 : 0) + (leCompre.has(p.autorId) ? 20 : 0) + (deMiCiudad[p.autorId] ? 30 * Math.pow(0.5, edad / DIA) : 0)
+        + Math.min(24, a ? enfriar(a.p, a.t) * 2 : 0) + Math.min(20, 3 * Math.log2(1 + Math.max(0, puntosFeed(p))))
+        + 8 * Math.pow(0.5, edad / (2 * DIA));
+    };
+  }
+  const usoValido = u => (u === 'todo' ? 'vendedor' : ['cliente', 'vendedor', 'servicios'].includes(u) ? u : '');
+  const SINONIMOS_OFICIO = {
+    electricista: 'luz electricidad enchufe cable tablero corte lampara instalacion electrica disyuntor termica',
+    plomero: 'cano canos canilla agua perdida inodoro desagote destapacion griferia sanitario cloaca',
+    gasista: 'gas estufa calefon garrafa termotanque cocina matriculado',
+    desarrollador: 'web app aplicacion pagina sitio sistema software programador programacion tienda online',
+    pintor: 'pintura pintar pared paredes frente esmalte',
+    albanil: 'obra revoque ladrillo construccion ampliacion contrapiso losa',
+    carpintero: 'madera mueble muebles placard puerta',
+    cerrajero: 'llave llaves cerradura candado',
+    jardinero: 'pasto jardin poda cesped parque',
+    mecanico: 'auto motor moto service frenos',
+    peluquero: 'pelo corte peinado tintura barberia',
+    tecnico: 'reparacion arreglo heladera lavarropas aire acondicionado celular computadora pc notebook',
+    fletero: 'flete mudanza traslado camioneta',
+    limpieza: 'limpiar limpieza casa oficina vidrios',
+    fotografo: 'fotos foto fotografia evento casamiento cumpleanos',
+    profesor: 'clases clase apoyo escolar particular ingles matematica',
+    disenador: 'diseno logo flyer redes marca',
+    contador: 'impuestos monotributo afip contabilidad balance',
+    abogado: 'legal juicio contrato abogacia',
+    herrero: 'reja rejas porton soldadura hierro',
+    techista: 'techo techos membrana goteras',
+    vidriero: 'vidrio vidrios ventana espejo',
+    tapicero: 'tapizado sillon sillones',
+    costurera: 'costura arreglo ropa ruedo',
+    maquilladora: 'maquillaje',
+    manicura: 'unas esmaltado',
+    masajista: 'masajes masaje',
+    paseador: 'perro perros mascotas paseo',
+    veterinario: 'mascota mascotas perro gato vacuna',
+    catering: 'comida evento lunch catering torta',
+    dj: 'musica fiesta sonido',
+  };
+  function palabrasOficio(propios) {
+    const w = new Set();
+    for (const x of propios || []) {
+      if (!x.servicio) continue;
+      for (const t of tokens(`${x.servicio.categoria} ${x.nombre}`)) { w.add(t); const sin = SINONIMOS_OFICIO[t]; if (sin) sin.split(' ').forEach(z => w.add(z)); }
+    }
+    return [...w];
+  }
+  const coincideOficio = (p, palabras) => !!palabras.length && tokens(`${p.titulo || ''} ${p.texto || ''}`).some(t => palabras.some(o => parecidas(o, t) >= 0.7));
   ruta('GET', '/inicio', async ({ req, q }) => {
     const v = await visitante(req);
     let l = await recientes();
     const zona = q.get('zona');
     if (zona && !['parati', 'recientes'].includes(zona) && !v.c) falla(401, 'Iniciá sesión para continuar', { ingresar: true });
-    const ver = q.get('ver');
-    if (ver === 'cliente') l = l.filter(p => p.tipo !== 'cliente' && p.tipo !== 'experiencia');
-    if (ver === 'vendedor') l = l.filter(p => p.tipo === 'cliente');
+    const ver = q.get('ver') === 'todo' ? 'vendedor' : q.get('ver');
     if (zona === 'parati') {
-      const af = await afinidadDe(v.s && v.s.uid), ahora = Date.now();
-      const sigo = new Set(v.s ? (await bd.consultar('seguidoresRed', { donde: { uid: v.s.uid }, limite: 500 })).map(d => d.datos.seguido) : []);
-      const pts = p => { const a = af[p.autorId]; return (sigo.has(p.autorId) ? 20 : 0) + (a ? Math.min(12, enfriar(a.p, a.t)) : 0) * 2 + 6 * Math.pow(0.5, (ahora - num(p.creadoEn)) / (3 * DIA)) + Math.min(4, num(p.interacciones) / 5); };
+      const pts = await puntosParaVos(v, l);
       l = l.map(p => [pts(p), p]).sort((a, b) => b[0] - a[0] || (a[1].id < b[1].id ? -1 : 1)).map(x => x[1]);
+    }
+    const ORDEN_VER = { cliente: ['venta', 'consulta', 'experiencia'], vendedor: ['consulta', 'venta', 'experiencia'] };
+    if (ORDEN_VER[ver]) {
+      const grupo = p => p.tipo === 'cliente' ? 'consulta' : p.tipo === 'experiencia' ? 'experiencia' : 'venta';
+      l = l.map((p, i) => [ORDEN_VER[ver].indexOf(grupo(p)), i, p]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
+    }
+    if (ver === 'servicios') {
+      const mias = v.s ? l.filter(p => p.uid === v.s.uid && p.servicio) : [];
+      const palabras = palabrasOficio(mias.flatMap(p => p.propios || []));
+      const cons = l.filter(p => p.tipo === 'cliente').map((p, i) => [coincideOficio(p, palabras) ? 1 : 0, i, p]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map(x => x[2]);
+      const serv = l.filter(p => p.servicio && p.tipo !== 'cliente'), resto = l.filter(p => p.tipo !== 'cliente' && !p.servicio), out = [];
+      let j = 0;
+      cons.forEach((p, i) => { out.push(p); if ((i + 1) % 3 === 0 && j < serv.length) out.push(serv[j++]); });
+      l = [...out, ...serv.slice(j), ...resto];
     }
     if (zona === 'recientes') {
       l = l.filter(p => p.tipo !== 'cliente');
@@ -790,14 +979,20 @@ function crearApp(deps) {
     const v = await visitante(req);
     const l = await enRango(v, req, (await recientes()).filter(p => p.tipo !== 'cliente' && p.tipo !== 'experiencia'), String(q.get('km') || 'pais'));
     const pts = new Map();
-    for (const p of l) { const x = pts.get(p.autorId) || { pts: 0, pubs: 0 }; x.pts += puntosFeed(p); x.pubs++; pts.set(p.autorId, x); }
-    const ids = [...pts.keys()].filter(id => !v.bloqueados.includes(id));
-    await precargar([], ids);
-    const salida = [];
-    for (const id of ids) {
-      const pf = await perfilPorId(id); if (!pf) continue;
+    for (const p of l) {
+      const k = p.uid || p.autorId, x = pts.get(k) || { pts: 0, pubs: 0, ids: new Set() };
+      x.pts += puntosFeed(p); x.pubs++; x.ids.add(p.autorId); pts.set(k, x);
+    }
+    const grupos = [...pts.values()].filter(x => ![...x.ids].some(id => v.bloqueados.includes(id)));
+    await precargar([], grupos.flatMap(x => [...x.ids]));
+    const salida = [], vistos = new Set();
+    for (const x of grupos) {
+      let pf = null;
+      for (const id of [...x.ids].sort((a, b) => (a[0] === 'v' ? 0 : 1) - (b[0] === 'v' ? 0 : 1) || (a < b ? -1 : 1))) { pf = await perfilPorId(id); if (pf) break; }
+      if (!pf || vistos.has(pf.id)) continue;
+      vistos.add(pf.id);
       const est = pf.estrellasCant ? pf.estrellasSuma / pf.estrellasCant : 0;
-      salida.push({ pts: pts.get(id).pts + num(pf.seguidores) * 2 + est * num(pf.estrellasCant), perfil: tarjeta(pf, v.lugar), publicaciones: pts.get(id).pubs });
+      salida.push({ pts: x.pts + num(pf.seguidores) * 2 + est * num(pf.estrellasCant), perfil: tarjeta(pf, v.lugar), publicaciones: x.pubs });
     }
     salida.sort((a, b) => b.pts - a.pts || (a.perfil.id < b.perfil.id ? -1 : 1));
     return { ranking: salida.slice(0, 10).map(({ perfil, publicaciones, pts: p }) => ({ perfil, publicaciones, puntos: Math.round(p) })) };
@@ -820,12 +1015,22 @@ function crearApp(deps) {
     if (Date.now() - num(d.hechoEn) > 30 * MIN) fondo(rehacerIndice());
     return JSON.parse(d.tiendas);
   });
+  const actividadSemana = () => memo.usar('actividadSemana', 10 * MIN, async () => {
+    const desde = Date.now() - 7 * DIA, n = new Map(), suma = (uid, k = 1) => { if (uid) n.set(uid, (n.get(uid) || 0) + k); };
+    const [vends, clis, notis, pubs] = await Promise.all([vendedoresActivos(), clientesActivos(), bd.consultar('notificacionesRed', { limite: 3000 }), recientes()]);
+    const uidDe = new Map([...clis, ...vends].map(p => [p.id, p.uid || p.id]));
+    for (const d of notis) { const x = d.datos; if (num(x.creadoEn) >= desde && !x.anulada) suma(uidDe.get(x.de)); }
+    for (const p of pubs) if (num(p.creadoEn) >= desde) suma(p.uid || p.autorId, 3);
+    return { n, registrados: new Set(vends.map(p => p.uid || p.id)) };
+  });
+  const puntosActividad = (act, uid) => Math.min(3, (act.n.get(uid) || 0) / 5);
+  const activoSemana = (act, uid) => act.registrados.has(uid) && (act.n.get(uid) || 0) > 0;
   async function productosPublicados(texto, desde, v, fondo) {
     const ts = tokens(texto), POR_TANDA = 20;
     if (!ts.length) return { productos: [], siguiente: null };
-    const [ctx, indice, pubs] = await Promise.all([contexto(), indiceTiendas(fondo), recientes()]);
+    const [ctx, indice, pubs, act] = await Promise.all([contexto(), indiceTiendas(fondo), recientes(), actividadSemana()]);
     const oferta = {}, publicado = {}, miCiudad = v.lugar && v.lugar.ciudadClave;
-    const sumar = (uid, ciudad, t) => { for (const cat of catsDeTienda(t)) { const l = listaDeCat(cat), m = oferta[l] = oferta[l] || new Map(); if (!m.has(uid)) m.set(uid, { uid, t, cat, cerca: !!miCiudad && ciudad === miCiudad }); } };
+    const sumar = (uid, ciudad, t) => { if (!activoSemana(act, uid)) return; for (const cat of catsDeTienda(t)) { const l = listaDeCat(cat), m = oferta[l] = oferta[l] || new Map(); if (!m.has(uid)) m.set(uid, { uid, t, cat, cerca: !!miCiudad && ciudad === miCiudad }); } };
     for (const p of pubs) if (p.autorTipo === 'vendedor') { sumar(p.uid, p.ciudadClave, p.tienda); for (const x of p.productos || []) (publicado[listaDeCat(x.cat) + ':' + x.id] = publicado[listaDeCat(x.cat) + ':' + x.id] || new Set()).add(p.uid); }
     for (const [uid, ciudad, tiendas] of indice) for (const t of tiendas) sumar(uid, ciudad, t);
     const pals = new Map(), parecido = (t, w) => { const k = t + ' ' + w; if (!pals.has(k)) pals.set(k, w.length > 2 && t.length > 2 && (w.startsWith(t) || (t.length > 3 && w.includes(t))) ? 0.9 : parecidas(t, w)); return pals.get(k); };
@@ -840,18 +1045,17 @@ function crearApp(deps) {
     const hayCompletos = todos.some(x => x.completo);
     const prods = todos.filter(x => !hayCompletos || x.completo).sort((a, b) => b.pts - a.pts || a.prod.id - b.prod.id);
     const opciones = prods.map(({ l, prod }) => { const pu = publicado[l + ':' + prod.id] || new Set(), o = [...oferta[l].values()], n = o.length;
-      return o.map((x, i) => [(pu.has(x.uid) ? 4 : 0) + (x.cerca ? 2 : 0), (i + Number(prod.id)) % n, x]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, 3).map(z => ({ ...z[2], prod })); });
+      return o.map((x, i) => [(pu.has(x.uid) ? 4 : 0) + (x.cerca ? 2 : 0) + puntosActividad(act, x.uid), (i + Number(prod.id)) % n, x]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, 3).map(z => ({ ...z[2], prod })); });
     const fila = []; for (let k = 0; k < 3; k++) for (const o of opciones) if (o[k]) fila.push(o[k]);
     const ini = Math.max(0, Math.floor(num(desde))), tanda = fila.slice(ini, ini + POR_TANDA), uids = [...new Set(tanda.map(x => x.uid))];
     await Promise.all([inhabilitadas(''), precargar(uids)]);
     const vinc = await bd.leerVarios(uids.map(u => 'vinculosRed/' + u));
     await precargar([], vinc.map(x => x && x.vendedor).filter(Boolean));
-    const quien = {}; let altas = 0;
+    const quien = {};
     for (const [i, uid] of uids.entries()) {
       const u = await usuarioRW(uid); if (!esVendedor(u)) continue;
-      let pf = vinc[i] && vinc[i].vendedor ? await perfilPorId(vinc[i].vendedor) : null;
-      if (!pf && altas++ < 2) pf = await perfilVendedor(uid, u);
-      if (pf && !v.bloqueados.includes(pf.id)) quien[uid] = { u, pf, tiendas: (await tiendasDe(uid, u)).filter(t => t.activa && !(pf.tiendasOcultas || []).includes(t.id)).map(t => t.id) };
+      const pf = vinc[i] && vinc[i].vendedor ? await perfilPorId(vinc[i].vendedor) : null;
+      if (pf && pf.activo !== false && !v.bloqueados.includes(pf.id)) quien[uid] = { u, pf, tiendas: (await tiendasDe(uid, u)).filter(t => t.activa && !(pf.tiendasOcultas || []).includes(t.id)).map(t => t.id) };
     }
     const productos = [];
     for (const { uid, t, cat, prod } of tanda) {
@@ -868,12 +1072,14 @@ function crearApp(deps) {
     const v = await miembro(req), primera = !num(q.get('desde'));
     const cats = new Set(ts.map(categoriaDePalabra).filter(Boolean));
     const soloNum = texto.replace(/[$.\s]/g, ''), precioBuscado = /^\d{3,9}$/.test(soloNum) ? num(soloNum) : 0;
-    const l = !ts.length && !precioBuscado ? [] : (await recientes()).map(p => {
+    const act = await actividadSemana(), deVenta = p => p.tipo !== 'cliente' && p.tipo !== 'experiencia';
+    const l = !ts.length && !precioBuscado ? [] : (await recientes()).filter(p => !deVenta(p) || (act.n.get(p.uid || p.autorId) || 0) > 0).map(p => {
       const palabras = tokens([p.titulo, p.texto, ...(p.productos || []).map(x => x.nombre), ...(p.propios || []).flatMap(x => [x.nombre, ...(x.caracteristicas || [])]), p.combo && p.combo.nombre, p.promocion && p.promocion.nombre].join(' '));
       let pts = 0;
       for (const t of ts) pts += 3 * Math.max(0, ...palabras.map(x => parecidas(t, x)));
       if (precioBuscado) { const ps = [...(p.productos || []), ...(p.propios || [])].map(x => num(x.precio)).concat(p.combo ? [num(p.combo.precio)] : []).filter(Boolean); if (ps.some(x => Math.abs(x - precioBuscado) <= precioBuscado * 0.1)) pts += 4; }
       if ((p.productos || []).some(x => cats.has(x.cat) || (x.cat === 'belleza_perfume' && cats.has('perfumes')))) pts += 2;
+      if (pts > 0 && deVenta(p)) pts += puntosActividad(act, p.uid || p.autorId);
       return { p, pts };
     }).filter(x => x.pts > 0).sort((a, b) => b.pts - a.pts || (a.p.id < b.p.id ? -1 : 1)).map(x => x.p);
     if (v.s && q.get('vivo') !== '1') fondo(anotarInteres(v.s.uid, { texto, peso: 2 }));
@@ -903,21 +1109,63 @@ function crearApp(deps) {
       bd.consultar('perfilesPublicos', { donde: { tipo: 'cliente', rol: 'vendedor', activo: true }, limite: 500 })]);
     return [...a, ...b].map(d => ({ id: d.id, ...d.datos }));
   });
+  function productosDeTienda(ctx, u, t) { let n = 0; for (const cat of catsDeTienda(t)) { const m = ctx.cats[listaDeCat(cat)]; if (!m) continue; for (const prod of m.values()) if (!prod.eliminado && hayStock(ctx, u, cat, prod.id) && precioVenta(ctx, u, t, cat, prod)) n++; } return n; }
+  const datosVendedores = () => memo.usar('datosVendedores', 10 * MIN, async () => {
+    const perfiles = await vendedoresActivos(), porUid = new Map(), dato = k => porUid.get(k) || (porUid.set(k, { perfiles: [], productos: 0, rwPubs: new Set(), ultima: 0, inter: 0, entregados: 0, fallas: 0 }), porUid.get(k));
+    for (const x of perfiles) dato(x.uid || x.id).perfiles.push(x);
+    const pubs = (await bd.consultar('publicaciones', { donde: { estado: 'activa' }, limite: 1000 })).map(d => alDiaPub({ id: d.id, ...d.datos })).filter(p => p.estado === 'activa' && ['venta', 'combo', 'promocion'].includes(p.tipo));
+    const ctx = await contexto();
+    for (const p of pubs) {
+      const k = p.uid || p.autorId; if (!porUid.has(k)) continue;
+      const d = dato(k);
+      d.ultima = Math.max(d.ultima, num(p.creadoEn)); d.inter += num(p.meGusta) + num(p.comentarios) + num(p.compartidos);
+      d.productos += (p.propios || []).filter(x => propioPublico(x).estado === 'ok').reduce((n, x) => n + (x.servicio ? 5 : 1), 0);
+      if (p.autorTipo === 'vendedor') for (const x of p.productos || []) d.rwPubs.add(`${x.cat}:${x.id}`);
+    }
+    for (const [k, d] of porUid) {
+      d.inter += d.perfiles.reduce((n, x) => n + num(x.seguidores), 0);
+      const pv = d.perfiles.find(x => x.tipo === 'vendedor');
+      if (pv) {
+        const u = await usuarioRW(pv.uid); let enTiendas = 0;
+        const ts = (await tiendasDe(pv.uid, u)).filter(x => x.activa && !(pv.tiendasOcultas || []).includes(x.id));
+        for (const t of ts) enTiendas += productosDeTienda(ctx, u, t.id);
+        const enPubs = [...d.rwPubs].filter(r => { const [cat, id] = r.split(':'); const prod = productoDe(ctx, cat, Number(id)); return prod && !prod.eliminado && hayStock(ctx, u, cat, prod.id); }).length;
+        d.productos += Math.max(enTiendas, enPubs);
+      }
+      const uid = d.perfiles[0] && d.perfiles[0].uid;
+      if (uid) {
+        const cs = (await bd.consultar('consultasRed', { donde: { vendedorUid: uid }, limite: 500 })).map(z => z.datos);
+        const ps = (await bd.consultar('pedidosRed', { donde: { vendedorUid: uid }, limite: 500 })).map(z => z.datos);
+        const viejo = x => !['entregado', 'descartado', 'no_llego'].includes(x.estado) && Date.now() - num(x.creadoEn) > 7 * 86400000;
+        d.entregados = cs.filter(x => x.estado === 'entregado').reduce((n, x) => n + (x.servicio ? Math.max(1, num(x.peso)) : 1), 0) + ps.filter(x => x.entregadoEn).length;
+        d.fallas = cs.filter(x => x.estado === 'no_llego' || x.estado === 'anulado' || (x.estado === 'pendiente' && viejo(x))).length + ps.filter(x => x.noLlego || (!x.entregadoEn && !x.vendedorVio && !x.vendedorAprobo && viejo(x))).length;
+      }
+    }
+    return porUid;
+  });
+  const puntosVendedor = d => {
+    const dias = d.ultima ? (Date.now() - d.ultima) / 86400000 : Infinity;
+    return 30 * Math.log2(1 + d.productos) + (dias <= 3 ? 25 : dias <= 7 ? 15 : dias <= 30 ? 8 : 0) + 4 * Math.log2(1 + d.inter) + 10 * Math.log2(1 + d.entregados) - Math.min(30, 6 * d.fallas);
+  };
   ruta('GET', '/vendedores', async ({ req, q }) => {
-    const v = await miembro(req);
-    let l = await vendedoresActivos();
-    const prov = clave(q.get('provincia')), ciu = clave(q.get('ciudad'));
-    if (prov) l = l.filter(x => clave(x.provincia) === prov);
-    if (ciu) l = l.filter(x => clave(x.ciudad) === ciu);
-    const orden = x => {
-      if (!v.lugar) return 5e6;
-      if (v.lugar.ciudadClave && x.ciudadClave === v.lugar.ciudadClave) return 0;
-      const d = km(v.lugar, x);
-      if (d !== null) return 1 + d;
-      return clave(x.provincia) === clave(v.lugar.provincia) ? 1e5 : 2e5;
-    };
-    l = l.map(x => [orden(x), x]).sort((a, b) => a[0] - b[0] || num(b[1].estrellasSuma) - num(a[1].estrellasSuma)).map(x => x[1]);
-    return { vendedores: l.slice(0, 60).map(x => tarjeta(x, v.lugar)), ubicado: !!(v.lugar && v.lugar.ciudadClave) };
+    const v = await miembro(req), rango = String(q.get('km') || '');
+    conUbicacion(v, req);
+    const datos = await datosVendedores(), salida = [];
+    const max = rango === 'ciudad' ? 0 : /^\d+$/.test(rango) ? Math.min(2000, Math.max(1, num(rango))) : null;
+    if (rango === 'ciudad' && (!v.lugar || !v.lugar.ciudadClave)) return { vendedores: [], ubicado: false, falta: 'ciudad' };
+    for (const [k, d] of datos) {
+      const yoUid = v.s && v.s.uid;
+      if ((yoUid && (k === yoUid || d.perfiles.some(x => x.uid === yoUid))) || d.productos <= 0) continue;
+      const pf = d.perfiles.find(x => x.tipo === 'vendedor') || d.perfiles[0];
+      if (!pf || v.bloqueados.includes(pf.id)) continue;
+      const misma = !!(v.lugar && v.lugar.ciudadClave && pf.ciudadClave === v.lugar.ciudadClave), dist = v.lugar ? km(v.lugar, pf) : null;
+      if (rango === 'ciudad' && !misma) continue;
+      if (max && !misma && !(dist !== null && dist <= max)) continue;
+      const franja = !v.lugar ? 5 : misma ? 0 : dist !== null ? (dist <= 25 ? 1 : dist <= 100 ? 2 : dist <= 300 ? 3 : dist <= 1000 ? 4 : 5) : clave(pf.provincia) === clave(v.lugar.provincia) ? 3 : 5;
+      salida.push({ franja, pts: puntosVendedor(d), pf, productos: d.productos });
+    }
+    salida.sort((a, b) => a.franja - b.franja || b.pts - a.pts || (a.pf.id < b.pf.id ? -1 : 1));
+    return { vendedores: salida.slice(0, 60).map(x => ({ ...tarjeta(x.pf, v.lugar), productos: x.productos })), ubicado: !!(v.lugar && v.lugar.ciudadClave) };
   });
 
   ruta('GET', '/perfil/:id', async ({ req, p }) => {
@@ -1062,10 +1310,13 @@ function crearApp(deps) {
     let me;
     if (await bd.crear(r, { objeto, perfil: quien, uid: v.s.uid, creadoEn: Date.now() })) { await bd.sumar('contadoresRed/' + objeto, { total: 1 }); me = true; }
     else { await bd.borrar(r); await bd.sumar('contadoresRed/' + objeto, { total: -1 }); me = false; }
+    const accion = b.que === 'foto' ? 'megusta_foto' : b.que === 'tienda' ? 'megusta_tienda' : b.que === 'catalogo' ? 'megusta_catalogo' : 'megusta_perfil';
     if (me) {
       const t = b.que === 'tienda' ? (await tiendasDe(pf.uid, await usuarioRW(pf.uid))).find(x => x.id === limpio(b.tienda, 60)) : null;
-      const accion = b.que === 'foto' ? 'megusta_foto' : b.que === 'tienda' ? 'megusta_tienda' : b.que === 'catalogo' ? 'megusta_catalogo' : 'megusta_perfil';
-      await Promise.all([sumarAfinidad(v.s.uid, pf.id, 2), avisar(pf.uid, quien, accion, t ? { tienda: t.id, tiendaNombre: t.nombre, vendedor: pf.id } : { vendedor: pf.id }, objeto)]);
+      await Promise.all([sumarAfinidad(v.s.uid, pf.id, 2), avisar(pf.uid, quien, accion, t ? { tienda: t.id, tiendaNombre: t.nombre, vendedor: pf.id, objeto } : { vendedor: pf.id, objeto }, objeto)]);
+    } else {
+      const tid = b.que === 'tienda' ? limpio(b.tienda, 60) : '';
+      await anularAvisos(pf.uid, quien, [accion], x => x.objeto ? x.objeto === objeto : (!tid || x.tienda === tid), accion + '_' + objeto);
     }
     const c = await bd.leer('contadoresRed/' + objeto);
     return { meGusta: me, total: Math.max(0, num(c && c.total)) };
@@ -1102,12 +1353,18 @@ function crearApp(deps) {
     if (!pub || pub.tipo !== 'combo' || pub.estado !== 'activa') falla(404, 'Este combo ya no está disponible');
     const h = await hidratar(pub);
     const pf = await perfilPorId(pub.autorId);
-    if (h.combo.estado === 'sin_stock') falla(409, 'Un producto del combo está sin stock', { sinStock: true });
-    if (h.combo.estado !== 'ok') falla(409, avisoTienda(pf), { enActualizacion: true });
+    const actualizacion = h.combo.estado === 'sin_stock';
+    if (!actualizacion && h.combo.estado !== 'ok') falla(409, avisoTienda(pf), { enActualizacion: true });
     const ctx = await contexto(), u = await usuarioRW(pub.uid);
     if (s) fondo(sumarInteraccion(pub, s.uid, 'ver', 1));
     if (s) fondo(anotarInteres(s.uid, { texto: pub.productos.map(x => x.nombre).join(' '), cat: pub.productos[0].cat, peso: 1 }));
-    return { combo: h.combo, productos: pub.productos.map(c => detalle(ctx, u, pub.tienda, c.cat, productoDe(ctx, c.cat, c.id), precioVenta(ctx, u, pub.tienda, c.cat, productoDe(ctx, c.cat, c.id)))) };
+    const lista = actualizacion ? h.productos : pub.productos;
+    const productos = lista.map(c => {
+      const prod = productoDe(ctx, c.cat, c.id);
+      if (!prod || prod.eliminado || (actualizacion && c.estado === 'sin_stock')) return { cat: c.cat, id: c.id, nombre: c.nombre || 'Producto', imagenes: c.imagen ? [c.imagen] : [], caracteristicas: [], precio: 0, antes: 0, opciones: { talles: [], lineas: [], variantes: [], colores: [] }, preciosOpcion: {}, sinStock: true };
+      return detalle(ctx, u, pub.tienda, c.cat, prod, precioVenta(ctx, u, pub.tienda, c.cat, prod));
+    });
+    return { combo: h.combo, productos, actualizacion };
   });
 
   async function todasLasSociedades(maxAltas = 6) {
@@ -1186,7 +1443,7 @@ function crearApp(deps) {
     for (const k of ['nombre', 'apellido']) if (r[k] !== undefined && r[k].length < 2) falla(400, `Completá tu ${k}`, { campo: k });
     if (b.rol !== undefined) r.rol = b.rol === 'vendedor' ? 'vendedor' : 'cliente';
     if (b.sexo !== undefined) r.sexo = ['Hombre', 'Mujer'].includes(b.sexo) ? b.sexo : '';
-    if (b.uso !== undefined) { r.uso = ['cliente', 'vendedor', 'todo'].includes(b.uso) ? b.uso : 'todo'; r.rol = r.uso === 'cliente' ? 'cliente' : 'vendedor'; }
+    if (b.uso !== undefined) { r.uso = usoValido(b.uso) || 'vendedor'; r.rol = r.uso === 'cliente' ? 'cliente' : 'vendedor'; }
     return r;
   }
   async function publicarFichaCliente(id, uid, c) {
@@ -1249,7 +1506,7 @@ function crearApp(deps) {
   });
   ruta('POST', '/cuenta/uso', async ({ req }) => {
     const { s, c, ruta: rutaCliente } = await cliente(req), b = await cuerpo(req);
-    const uso = ['cliente', 'vendedor', 'todo'].includes(b.uso) ? b.uso : falla(400, 'Elegí cómo vas a usar Wayshop hoy');
+    const uso = usoValido(b.uso) || falla(400, 'Elegí cómo vas a usar Wayshop hoy');
     const r = { uso, rol: uso === 'cliente' ? 'cliente' : 'vendedor' };
     await bd.guardar(rutaCliente, r);
     if (r.rol !== (c.rol === 'vendedor' ? 'vendedor' : 'cliente')) { await publicarFichaCliente(c.perfilId, s.uid, { ...c, ...r }); memo.borrar('vendedores'); }
@@ -1270,7 +1527,7 @@ function crearApp(deps) {
     const avisos = await bd.consultar('notificacionesRed', { donde: { uid: s.uid }, limite: 500 });
     await Promise.all([...avisos.map(d => bd.borrar('notificacionesRed/' + d.id)), bd.borrar('afinidadRed/' + s.uid)]);
     await Promise.all([bd.borrar(rutaCliente), bd.borrar('interesesCliente/' + s.uid), bd.borrar('perfilesPublicos/' + c.perfilId), bd.guardar('vinculosRed/' + s.uid, { cliente: null })]);
-    memo.borrar('p:' + c.perfilId); memo.borrar('recientes');
+    memo.borrar('p:' + c.perfilId); memo.borrar('recientes'); memo.borrar('datosVendedores');
     return { eliminada: true, esVendedor: esVendedor(await usuarioRW(s.uid)) };
   });
 
@@ -1298,7 +1555,16 @@ function crearApp(deps) {
     const texto = limpio(b.texto, 800);
     const comun = { texto, creadoEn: Date.now(), estado: 'activa', denuncias: 0 };
     let pub = Object();
-    if (b.tipo === 'venta') {
+    if (b.tipo === 'servicio') {
+      const a = await autorDeVenta(req, b.como === 'vendedor');
+      const l = Array.isArray(b.servicios) ? b.servicios.slice(0, 10) : [];
+      if (!l.length) falla(400, 'Completá los datos del servicio');
+      const propios = l.map(x => servicioPropio(x, a.perfilId));
+      await limitar(a.s.uid, 'publicar', 20);
+      pub = { ...comun, texto: texto1500(b.texto), tipo: 'venta', servicio: true, autorTipo: a.tipo, uid: a.s.uid, autorId: a.perfilId, titulo: limpio(b.titulo, 120) || propios[0].nombre,
+        propios, productos: [], fotos: [], ciudadClave: a.ciudadClave, provincia: a.provincia };
+      memo.borrar('vendedores');
+    } else if (b.tipo === 'venta') {
       const a = await autorDeVenta(req, b.como === 'vendedor');
       const l = Array.isArray(b.productos) ? b.productos.slice(0, 20) : [];
       if (!l.length) falla(400, 'Agregá un producto');
@@ -1316,7 +1582,7 @@ function crearApp(deps) {
       const armar = (cat, id, nombre) => {
         const e = cat ? { cat, prod: productoDe(ctx, cat, id) } : buscarEnTienda(ctx, t, id, nombre);
         if (!e || !e.prod || e.prod.eliminado || !catsDeTienda(t).includes(e.cat)) falla(400, 'Uno de los productos ya no está en el catálogo');
-        if (!hayStock(ctx, u, e.cat, id)) falla(400, `"${e.prod.nombre}" está sin stock`);
+        if (!hayStock(ctx, u, e.cat, e.prod.id)) falla(400, `"${e.prod.nombre}" está sin stock`);
         if (!precioVenta(ctx, u, t, e.cat, e.prod)) falla(400, `"${e.prod.nombre}" no tiene un margen válido`);
         return copiaProducto(ctx, u, t, e.cat, e.prod);
       };
@@ -1325,6 +1591,10 @@ function crearApp(deps) {
         if (!/^[\w-]{3,80}$/.test(b.comboId || '')) falla(400, 'Elegí un combo');
         const c = await bd.leer(`usuarios/${s.uid}/combos/${b.comboId}`);
         if (!c || c.activo === false) falla(400, 'Ese combo está apagado o ya no existe');
+        if ((c.productos || []).length > 10) falla(400, 'Solo se permite publicar Combos de hasta 10 productos.');
+        const faltan = faltantesDeCombo(ctx, u, t, c.productos);
+        if (faltan.length) falla(409, (faltan.length > 1 ? 'Estos productos del combo ya no están disponibles: ' : 'Este producto del combo ya no está disponible: ') + faltan.join(', ') + '. Actualizá el combo en Revende Ways.',
+          { comboDesactualizado: true, faltan, actualizar: enlaceActualizarCombo(b.comboId, c.categoria || t, c.productos) });
         pub.tipo = 'combo';
         pub.productos = (c.productos || []).map(x => armar(null, x.id, x.nombre));
         pub.combo = { id: b.comboId, nombre: limpio(c.nombre, 80) || 'Combo', precio: num(c.precioFinal) };
@@ -1333,7 +1603,15 @@ function crearApp(deps) {
         if (!l.length) falla(400, 'Elegí al menos un producto');
         pub.productos = l.map(x => armar(limpio(x.cat, 60), x.id));
         pub.tipo = 'productos';
-        if (b.tipo === 'promocion') {
+        if (b.tipo === 'promocion' && b.regalo === true) {
+          const regalo = regaloDe(u, t);
+          if (!regalo) falla(400, 'Esta tienda no tiene un producto de regalo activo');
+          if (l.length > 4) falla(400, 'Podés elegir hasta 4 productos');
+          const enlace = await enlaceTiendaRW(s.uid, u, t);
+          if (!enlace) falla(409, 'Todavía no encontramos el enlace de esta tienda en Revende Ways. Probá de nuevo en unos minutos: guardamos lo que armaste.', { sinEnlace: true });
+          pub.tipo = 'promocion'; pub.enlaceTienda = enlace;
+          pub.promocion = { nombre: regalo.nombre, regalo: { condicionDe: regalo.condicionDe } };
+        } else if (b.tipo === 'promocion') {
           const promo = promoDe(u, t, t);
           if (!promo) falla(400, 'Esta tienda no tiene una promoción activa');
           const conDescuento = pub.productos.filter(x => x.antes > x.precio);
@@ -1357,7 +1635,7 @@ function crearApp(deps) {
     }
     const id = idReciente(), avisarVend = pub.avisarVendedores; delete pub.avisarVendedores;
     await bd.guardar('publicaciones/' + id, pub);
-    memo.borrar('recientes');
+    memo.borrar('recientes'); memo.borrar('datosVendedores');
     if (avisarVend) await avisarPorConsulta({ id, ...pub }).catch(e => console.warn('avisos de consulta:', e && e.message));
     return { publicacion: await hidratar({ id, ...pub }) };
   });
@@ -1375,24 +1653,24 @@ function crearApp(deps) {
       r.estado = b.pausada ? 'pausada' : 'activa';
     }
     await bd.guardar('publicaciones/' + p.id, r);
-    memo.borrar('recientes');
+    memo.borrar('recientes'); memo.borrar('datosVendedores');
     return { publicacion: await hidratar({ ...pub, ...r }) };
   });
   ruta('DELETE', '/publicaciones/:id', async ({ req, p }) => {
     await pubPropia(req, p.id);
     await bd.guardar('publicaciones/' + p.id, { estado: 'eliminada' });
-    memo.borrar('recientes');
+    memo.borrar('recientes'); memo.borrar('datosVendedores');
     return { eliminada: true };
   });
   const REF = /^(p:[a-z0-9]{4,16}|r:[\w-]{1,60}:\d{1,12})$/;
   const refDe = x => (x.pid ? 'p:' + x.pid : `r:${x.cat}:${Number(x.id)}`);
-  async function guardarPub(id, cambios) { await bd.guardar('publicaciones/' + id, cambios); memo.borrar('recientes'); memo.borrar('pub:' + id); }
+  async function guardarPub(id, cambios) { await bd.guardar('publicaciones/' + id, cambios); memo.borrar('recientes'); memo.borrar('datosVendedores'); memo.borrar('pub:' + id); }
   ruta('POST', '/publicaciones/:id/productos', async ({ req, p }) => {
     const pub = await pubPropia(req, p.id), b = await cuerpo(req);
     if (pub.estado === 'revision') falla(403, 'Esta publicación está en revisión');
     if (pub.tipo === 'venta') {
       if ((pub.propios || []).length >= 20) falla(400, 'Llegaste al máximo de 20 productos en esta publicación');
-      const propios = [...(pub.propios || []), productoPropio(b, pub.autorId)];
+      const propios = [...(pub.propios || []), pub.servicio ? servicioPropio(b, pub.autorId) : productoPropio(b, pub.autorId)];
       await guardarPub(p.id, { propios });
       return { publicacion: await hidratar({ ...pub, propios }) };
     }
@@ -1438,46 +1716,81 @@ function crearApp(deps) {
 
   const DOMINIO_RED = env.DOMINIO || 'https://wayshop.revendeways.shop';
   const primerNombre = s => (limpio(s, 40).split(/\s+/)[0] || '');
-  ruta('POST', '/consultar', async ({ req, fondo }) => {
-    const { s, c } = await cliente(req), b = await cuerpo(req);
-    const pub = await pubPorId(b.publicacion);
-    if (!pub || pub.estado !== 'activa' || pub.tipo !== 'venta') falla(404, 'Esta publicación ya no está disponible');
+  async function consultaPropia(req, fondo, entradas) {
+    const { s, c } = await cliente(req);
+    entradas = (Array.isArray(entradas) ? entradas : []).slice(0, 30);
+    const pubs = new Map();
+    for (const it of entradas) {
+      const id = String((it && it.publicacion) || '');
+      if (pubs.has(id)) continue;
+      const pb = await pubPorId(id);
+      if (!pb || pb.estado !== 'activa' || pb.tipo !== 'venta') falla(404, 'Esta publicación ya no está disponible');
+      pubs.set(id, pb);
+    }
+    const todas = [...pubs.values()], pub = todas[0];
+    if (!pub) falla(400, 'Elegí al menos un producto');
+    if (todas.some(x => x.uid !== pub.uid)) falla(400, 'Cada pedido es con un solo vendedor');
+    if (todas.some(x => !!x.servicio !== !!pub.servicio)) falla(400, 'Los servicios se contratan aparte de los productos');
     if (pub.uid === s.uid) falla(400, 'No podés comprarte a vos mismo');
     mismaCiudadOFalla(c, await perfilPorId(pub.autorId));
-    const items = (Array.isArray(b.items) ? b.items : []).slice(0, 20);
+    const items = entradas;
     if (!items.length) falla(400, 'Elegí al menos un producto');
     const lineas = items.map(it => {
-      const x = (pub.propios || []).find(y => y.pid === it.pid);
+      const pb = pubs.get(String(it.publicacion)), x = (pb.propios || []).find(y => y.pid === it.pid);
       if (!x) falla(409, 'Uno de los productos ya no está en la publicación');
       if (x.agotado || propioPublico(x).estado === 'sin_stock') falla(409, `"${x.nombre}" está sin stock`, { sinStock: true });
       let variante = '';
       if (x.variantes && x.variantes.opciones.length) {
         variante = limpio(it.variante, 40);
-        if (!x.variantes.opciones.includes(variante)) falla(400, `Elegí ${{ talles: 'el talle', colores: 'el color', tamanos: 'el tamaño' }[x.variantes.tipo]} de "${x.nombre}"`);
+        if (!x.variantes.opciones.includes(variante)) falla(400, `Elegí ${{ talles: 'el talle', colores: 'el color', tamanos: 'el tamaño', opciones: 'una opción' }[x.variantes.tipo]} de "${x.nombre}"`);
         if (sinStockDe(x).includes(variante)) falla(409, `"${x.nombre}" en ${variante} está sin stock`, { sinStock: true });
       }
-      const cantidad = Math.floor(num(it.cantidad) || 1);
+      const cantidad = x.servicio ? 1 : Math.floor(num(it.cantidad) || 1);
       if (cantidad < 1 || cantidad > 50) falla(400, 'La cantidad tiene que ser entre 1 y 50');
-      return { x, variante, cantidad };
+      let m2 = 0, precio = x.precio;
+      if (x.servicio && x.servicio.modo === 'm2') {
+        m2 = Math.round(num(it.m2) * 100) / 100;
+        if (!(m2 > 0 && m2 <= 100000)) falla(400, `Ingresá los metros cuadrados para "${x.nombre}"`, { campo: 'm2' });
+        precio = Math.round(x.precio * m2);
+      }
+      return { pb, x, variante, cantidad, m2, precio };
     });
     const tel = await whatsappDelAutor(pub);
     if (!tel) falla(409, 'Este vendedor todavía no cargó su WhatsApp');
-    const unidades = lineas.reduce((a, l) => a + l.cantidad, 0);
-    alcanzaDisponible(pub, unidades);
+    await sinComprasSinConfirmar(s.uid);
+    const porPub = new Map(); for (const l of lineas) porPub.set(l.pb, (porPub.get(l.pb) || 0) + l.cantidad);
+    for (const [pb, n] of porPub) alcanzaDisponible(pb, n);
     await limitar(s.uid, 'consultar', 60);
-    await reservarDisponible(pub, unidades);
-    const autor = await perfilPorId(pub.autorId), total = lineas.reduce((a, l) => a + l.x.precio * l.cantidad, 0);
-    const msg = [`¡Hola${autor ? ', ' + primerNombre(autor.nombre) : ''}! Soy ${primerNombre(c.nombre) || 'un cliente'} y vengo desde Wayshop.`,
-      `Vi tu publicación y quiero comprar:`,
-      ...lineas.map(l => `• ${l.x.nombre}${l.variante ? ` (${VARIANTES[l.x.variantes.tipo]}: ${l.variante})` : ''} × ${l.cantidad}: ${pesosAR(l.x.precio * l.cantidad)}`),
+    const hechas = [];
+    try { for (const [pb, n] of porPub) if (await reservarDisponible(pb, n)) hechas.push([pb, n]); }
+    catch (e) { for (const [pb, n] of hechas) await devolverDisponible(pb, n); throw e; }
+    const autor = await perfilPorId(pub.autorId), total = lineas.reduce((a, l) => a + l.precio * l.cantidad, 0), serv = !!pub.servicio, varias = todas.length > 1;
+    const msg = [`Hola ${autor ? primerNombre(autor.nombre) : ''}, soy ${primerNombre(c.nombre) || 'un cliente'} y vengo desde Wayshop.`.replace('Hola ,', 'Hola,'),
+      serv ? 'Vi tu servicio y quiero contratar:' : varias ? 'Vi tu catálogo y quiero comprar:' : `Vi tu publicación y quiero comprar:`,
+      ...lineas.map(l => serv ? `• ${l.x.nombre}${l.variante ? ` (${l.variante})` : ''}${l.m2 ? ` · ${String(l.m2).replace('.', ',')} m²` : ''}: ${pesosAR(l.precio)}`
+        : `• ${l.x.nombre}${l.variante ? ` (${VARIANTES[l.x.variantes.tipo]}: ${l.variante})` : ''} × ${l.cantidad}: ${pesosAR(l.precio * l.cantidad)}`),
       ...(lineas.length > 1 ? [`Total: ${pesosAR(total)}`] : []),
-      '¿Lo tenés disponible? Contame cómo coordinamos el pago y la entrega. ¡Gracias!',
-      `${DOMINIO_RED}/p/${pub.id}`].join('\n');
-    fondo(bd.guardar('consultasRed/' + idReciente(), { estado: 'pendiente', compradorPerfil: c.perfilId, publicacion: pub.id, comprador: s.uid, vendedorUid: pub.uid, items: lineas.map(l => ({ pid: l.x.pid, variante: l.variante, cantidad: l.cantidad, precio: l.x.precio })), creadoEn: Date.now() }));
-    fondo(sumarInteraccion(pub, s.uid, 'compra', 5));
-    await Promise.all([sumarAfinidad(s.uid, pub.autorId, 3), avisar(pub.uid, c.perfilId, 'pedido', { pub: pub.id, titulo: tituloPub(pub) })]);
+      serv ? '¿Tenés disponibilidad? Contame cómo coordinamos el trabajo y el pago. ¡Gracias!' : '¿Lo tenés disponible? Contame cómo coordinamos el pago y la entrega. ¡Gracias!',
+      varias ? `${DOMINIO_RED}/c/${pub.autorId}` : `${DOMINIO_RED}/p/${pub.id}`].join('\n');
+    await bd.guardar('consultasRed/' + idReciente(), { estado: 'pendiente', compradorPerfil: c.perfilId, publicacion: pub.id, comprador: s.uid, vendedorUid: pub.uid,
+      items: lineas.map(l => ({ pid: l.x.pid, variante: l.variante, cantidad: l.cantidad, precio: l.precio, ...(l.m2 ? { m2: l.m2 } : {}), ...(varias ? { pub: l.pb.id } : {}) })), creadoEn: Date.now(),
+      ...(serv ? { servicio: true, peso: Math.max(...lineas.map(l => (l.x.servicio ? pesoServicio(l.x, l.m2) : 1))) } : {}) });
+    for (const pb of todas) fondo(sumarInteraccion(pb, s.uid, 'compra', 5));
+    await Promise.all([sumarAfinidad(s.uid, pub.autorId, 6), anotarCliente(pub.uid, pub.autorId, s.uid, c.perfilId),
+      avisar(pub.uid, c.perfilId, 'pedido', { pub: pub.id, titulo: varias ? `${lineas.length} productos del catálogo` : tituloPub(pub), ...(serv ? { servicio: true } : {}) })]);
+    if (serv) fondo(empujar(pub.uid, { titulo: '¡Te contrataron! 🛠️', texto: `${primerNombre(c.nombre) || 'Un cliente'} quiere contratar ${lineas.map(l => l.x.nombre).join(', ')}${total ? ` · ${pesosAR(total)}` : ''}`, enlace: '/redsocial#/pedidos-recibidos' }).catch(() => null));
     return { whatsapp: `https://wa.me/${tel}?text=${encodeURIComponent(msg)}` };
+  }
+  ruta('POST', '/consultar', async ({ req, fondo }) => {
+    const b = await cuerpo(req);
+    await cliente(req);
+    const pub = await pubPorId(b.publicacion);
+    if (!pub || pub.estado !== 'activa' || pub.tipo !== 'venta') falla(404, 'Esta publicación ya no está disponible');
+    const items = (Array.isArray(b.items) ? b.items : []).slice(0, 20);
+    if (!items.length) falla(400, 'Elegí al menos un producto');
+    return consultaPropia(req, fondo, items.map(it => ({ ...(it && typeof it === 'object' ? it : {}), publicacion: pub.id })));
   });
+  ruta('POST', '/consultar-carrito', async ({ req, fondo }) => consultaPropia(req, fondo, (await cuerpo(req)).items));
 
   ruta('GET', '/perfil/:id/catalogo', async ({ req, p }) => {
     const v = await visitante(req), pf = await perfilPorId(p.id);
@@ -1494,7 +1807,7 @@ function crearApp(deps) {
     let tiendas = [];
     if (pf.tipo === 'vendedor') { const u = await usuarioRW(pf.uid); tiendas = (await tiendasDe(pf.uid, u)).filter(x => x.activa && !(pf.tiendasOcultas || []).includes(x.id)); }
     const [mg, sg] = await Promise.all([meGustaDePerfil(v, pf), datosDeSeguir(v, pf)]);
-    return { productos: productos.slice(0, 200), perfil: tarjeta(pf, v.lugar), estetica: { nombre: est.nombre || '', colores: est.colores || null }, tiendas, mio: duena, meGusta: mg, seguir: sg };
+    return { productos: productos.slice(0, 200), perfil: tarjeta(pf, v.lugar), estetica: { nombre: est.nombre || '', colores: est.colores || null, portada: est.portada || '' }, tiendas, mio: duena, meGusta: mg, seguir: sg };
   });
 
   const idGuardado = (uid, pub, ref) => `guardadosRed/${uid}_${pub}_${ref.replace(/:/g, '-')}`;
@@ -1544,6 +1857,7 @@ function crearApp(deps) {
     await bd.guardar('publicaciones/' + pub.id, { ultimosMG: ult });
     memo.borrar('pub:' + pub.id);
     if (me) await Promise.all([sumarAfinidad(v.s.uid, pub.autorId, 2), avisar(pub.uid, quien, 'megusta_pub', { pub: pub.id, titulo: tituloPub(pub) }, pub.id)]);
+    else await anularAvisos(pub.uid, quien, ['megusta_pub'], x => x.pub === pub.id, 'megusta_pub_' + pub.id);
     return { meGusta: me, total: Math.max(0, num(pub.meGusta) + (me ? 1 : -1)) };
   });
   ruta('GET', '/megusta', async ({ req, q }) => {
@@ -1590,8 +1904,8 @@ function crearApp(deps) {
     const id = idReciente(), d = { publicacion: pub.id, uid: v.s.uid, autorId: quien, texto, creadoEn: Date.now(), estado: 'activo', denuncias: 0, ...(resp ? { respondeA: b.responde, menciona: resp.autorId } : {}) };
     await bd.guardar('comentariosRed/' + id, d);
     await bd.sumar('publicaciones/' + pub.id, { comentarios: 1 }); memo.borrar('pub:' + pub.id);
-    const datosAviso = { pub: pub.id, titulo: tituloPub(pub), texto: texto.slice(0, 80) };
-    await Promise.all([sumarAfinidad(v.s.uid, pub.autorId, 1),
+    const datosAviso = { pub: pub.id, titulo: tituloPub(pub), texto: texto.slice(0, 80), comentario: id };
+    await Promise.all([sumarAfinidad(v.s.uid, pub.autorId, 2),
       resp && resp.uid !== pub.uid ? avisar(resp.uid, quien, 'respuesta', datosAviso) : null,
       avisar(pub.uid, quien, resp && resp.uid === pub.uid ? 'respuesta' : 'comentario', datosAviso)]);
     return { comentario: await comentarioPublico(id, d, v, pub), total: Math.max(0, num(pub.comentarios)) + 1 };
@@ -1612,7 +1926,12 @@ function crearApp(deps) {
     const pub = await pubPorId(d.publicacion);
     if (d.uid !== s.uid && !(pub && pub.uid === s.uid)) falla(403, 'Solo podés borrar tus comentarios o los de tus publicaciones');
     await bd.guardar('comentariosRed/' + p.id, { estado: 'borrado', texto: '' });
-    if (pub) { await bd.sumar('publicaciones/' + pub.id, { comentarios: -1 }); memo.borrar('pub:' + pub.id); }
+    if (pub) {
+      await bd.sumar('publicaciones/' + pub.id, { comentarios: -1 }); memo.borrar('pub:' + pub.id);
+      const es = x => x.comentario ? x.comentario === p.id : x.pub === pub.id && x.texto === String(d.texto || '').slice(0, 80);
+      const otros = d.respondeA ? await bd.leer('comentariosRed/' + d.respondeA) : null;
+      await Promise.all([...new Set([pub.uid, otros && otros.uid].filter(Boolean))].map(u => anularAvisos(u, d.autorId, ['comentario', 'respuesta'], es)));
+    }
     return { borrado: true };
   });
   ruta('POST', '/comentarios/:id/denunciar', async ({ req, p }) => {
@@ -1628,11 +1947,30 @@ function crearApp(deps) {
 
   ruta('GET', '/vendedor/opciones', async ({ req }) => {
     const { s, u } = await vendedor(req);
-    const [tiendas, combos, pf] = await Promise.all([tiendasDe(s.uid, u), bd.consultar(`usuarios/${s.uid}/combos`, { limite: 20 }), perfilVendedor(s.uid, u)]);
+    const [tiendas, combos, pf, ctx] = await Promise.all([tiendasDe(s.uid, u), bd.consultar(`usuarios/${s.uid}/combos`, { limite: 20 }), perfilVendedor(s.uid, u), contexto()]);
     return { perfil: tarjeta(pf), ubicacion: pf.telefonoUbic ? 'telefono' : 'domicilio', activo: !!pf.activo, sinWhatsapp: !u.whatsappRevendedor && !u.telefono,
-      tiendas: tiendas.map(t => ({ ...t, promocion: (promoDe(u, t.id, t.id) || {}).nombre || (promoDe(u, t.id, t.id) ? 'Promoción' : null) })),
+      tiendas: tiendas.map(t => ({ ...t, promocion: (promoDe(u, t.id, t.id) || {}).nombre || (promoDe(u, t.id, t.id) ? 'Promoción' : null), promo: detallePromo(u, t.id) })),
       combos: combos.filter(d => d.datos.activo !== false).map(d => ({ id: d.id, nombre: d.datos.nombre || 'Combo', tienda: d.datos.categoria, precio: num(d.datos.precioFinal),
-        productos: (d.datos.productos || []).map(x => x.nombre) })) };
+        faltan: faltantesDeCombo(ctx, u, d.datos.categoria, d.datos.productos), actualizar: enlaceActualizarCombo(d.id, d.datos.categoria, d.datos.productos),
+        productos: (d.datos.productos || []).map(x => x.nombre),
+        items: (d.datos.productos || []).slice(0, 30).map(x => { const e = buscarEnTienda(ctx, d.datos.categoria, x.id, x.nombre); return { nombre: limpio(x.nombre, 140), imagen: (e && e.prod && fotoDeProducto(e.prod)[0]) || fotoGuardada(x.imagen) }; }) })) };
+  });
+  ruta('POST', '/vendedor/enlace-tienda', async ({ req }) => {
+    const { s, u } = await vendedor(req), b = await cuerpo(req), t = limpio(b.tienda, 60);
+    if (!(await tiendasDe(s.uid, u)).some(x => x.id === t && x.activa)) falla(400, 'Primero configurá los márgenes de esta tienda en Revende Ways');
+    const ya = await enlaceTiendaRW(s.uid, u, t);
+    if (ya) return { enlace: ya, existia: true };
+    const codigo = String(u.codigoVendedor || '').trim();
+    if (!codigo) falla(400, 'No encontramos tu código de revendedor en Revende Ways');
+    await limitar(s.uid, 'enlaceTienda', 10);
+    const { cat, cfg, promo } = configEnlaceRW(u, t);
+    const token = ((req.headers.get('Authorization') || '').match(/^Bearer\s+(.+)$/i) || [])[1] || '';
+    let slug = '';
+    for (let i = 0; i < 3 && !slug; i++) {
+      try { slug = await deps.crearEnlaceTienda({ slugId: slugNuevo(u.nombre, u.apellido), codigoVendedor: codigo, uid: s.uid, cat, cfg, promo }, token); } catch (e) { console.warn('enlace tienda:', e && e.message); }
+    }
+    if (!slug || !SLUG_TIENDA.test(slug)) falla(503, 'No pudimos generar el enlace ahora. Probá de nuevo en unos minutos: guardamos lo que armaste.');
+    return { enlace: 'https://revendeways.shop/tienda.html?s=' + encodeURIComponent(slug), existia: false };
   });
   ruta('GET', '/vendedor/productos', async ({ req, q }) => {
     const { s, u } = await vendedor(req);
@@ -1731,7 +2069,7 @@ function crearApp(deps) {
       const vivo = await bd.leer(`usuarios/${pub.uid}/combos/${pub.combo.id}`);
       if (!vivo || vivo.activo === false) falla(409, 'Este combo ya no está disponible');
       let delCombo = pub.productos;
-      if (Array.isArray(vivo.productos) && vivo.productos.length && vivo.productos.map(x => Number(x.id)).sort().join() !== pub.productos.map(x => Number(x.id)).sort().join()) {
+      if (Array.isArray(vivo.productos) && vivo.productos.length && vivo.productos.map(x => idNumero(x.id)).sort().join() !== pub.productos.map(x => Number(x.id)).sort().join()) {
         delCombo = vivo.productos.map(x => { const e = buscarEnTienda(ctx, tiendaId, x.id, x.nombre); if (!e || !e.prod) falla(409, 'Este combo ya no está disponible'); return { cat: e.cat, id: Number(e.prod.id) }; });
       }
       const datos = delCombo.map(x => {
@@ -1750,10 +2088,10 @@ function crearApp(deps) {
       });
     } else {
       const items = Array.isArray(b.items) && b.items.length ? b.items.slice(0, 20) : [{ cat: b.cat, id: b.id, seleccion: b.seleccion, cantidad: b.cantidad }];
-      if (Array.isArray(b.items) && b.items.length && !pub) falla(400, 'Elegí los productos desde una publicación');
+      if (Array.isArray(b.items) && b.items.length && !pub && !(b.vendedor && b.tienda)) falla(400, 'Elegí los productos desde una publicación');
       const vistos = new Set();
       for (const it of items) {
-        const cat = limpio(it.cat, 60), clave2 = cat + ':' + num(it.id);
+        const cat = limpio(it.cat, 60), clave2 = cat + ':' + num(it.id) + ':' + JSON.stringify(it.seleccion || {});
         if (vistos.has(clave2)) continue; vistos.add(clave2);
         if (pub && Array.isArray(b.items) && b.items.length && !(pub.productos || []).some(x => x.cat === cat && Number(x.id) === Number(it.id))) falla(400, 'Uno de los productos no está en esta publicación');
         const prod = tomar(cat, it.id);
@@ -1784,6 +2122,7 @@ function crearApp(deps) {
       await bd.guardar(rutaCliente, g); await publicarFichaCliente(c.perfilId, s.uid, { ...c, ...g });
     }
 
+    await sinComprasSinConfirmar(s.uid);
     const reservado = await reservarDisponible(pub, unidades);
     const devolver = () => (reservado ? devolverDisponible(pub, unidades) : null);
 
@@ -1820,13 +2159,14 @@ function crearApp(deps) {
     await bd.guardar('pedidosRed/' + idRed, listo);
     fondo(deps.registrarLegales({ uid: s.uid, nombre: envio.nombre, apellido: envio.apellido, telefono: envio.whatsapp.slice(3), codigoVendedor: u.codigoVendedor, pedidoId: r.pedidoId, version: (c.terminos || {}).version, fecha, hora }, req));
     if (pub) fondo(sumarInteraccion(pub, s.uid, 'compra', 5));
+    await Promise.all([sumarAfinidad(s.uid, pf.id, 6), anotarCliente(pf.uid, pf.id, s.uid, c.perfilId), avisar(pf.uid, c.perfilId, 'pedido', { pub: pub ? pub.id : '', titulo: pub ? tituloPub(pub) : '', compra: 'r_' + idRed })]);
     fondo(anotarInteres(s.uid, { texto: renglones.map(x => x.prod.nombre).join(' '), cat: renglones[0].cat, precio: renglones[0].precio, peso: 4 }));
     return { ok: true, pedido: idRed, numero: listo.numero, total, whatsapp: await enlaceWhatsapp({ ...registro, ...listo }) };
   });
   const textoSeleccion = s => [s.molderia ? (s.molderia === 'hombre' ? 'Hombre' : 'Mujer') : '', s.talle ? 'Talle ' + s.talle : '', s.variante || '', s.color ? 'Color ' + s.color : ''].filter(Boolean).join(' · ');
   async function enlaceWhatsapp(p) {
     const u = await usuarioRW(p.vendedorUid);
-    const msg = `Hola ${limpio(u.nombre, 40)} acabo de confirmar un pedido en tu tienda a nombre de ${p.clienteNombre}, espero la factura pendiente de pago. Muchas gracias ♥`;
+    const msg = `Hola ${primerNombre(u.nombre)} acabo de confirmar un pedido en tu tienda a nombre de ${p.clienteNombre}, espero la factura pendiente de pago. Muchas gracias ♥`;
     return `https://wa.me/${whatsappAR(u.whatsappRevendedor || u.telefono)}?text=${encodeURIComponent(msg)}`;
   }
 
@@ -1922,7 +2262,7 @@ function crearApp(deps) {
     const producto = /^(p:[a-z0-9]{4,16}|r:[\w-]{1,60}:\d{1,12})$/.test(String(b.producto || '')) ? b.producto : null;
     if (!(await bd.crear(`denuncias/${pub.id}_${s.uid}`, { publicacion: pub.id, uid: s.uid, motivo: limpio(b.motivo, 300) || 'Sin detalle', ...(producto ? { producto } : {}), creadoEn: Date.now(), resuelta: false }))) return { ok: true, repetida: true };
     await bd.sumar('publicaciones/' + pub.id, { denuncias: 1 });
-    if (num(pub.denuncias) + 1 >= DENUNCIAS_PARA_OCULTAR && pub.estado === 'activa' && !pub.revisada) { await bd.guardar('publicaciones/' + pub.id, { estado: 'revision' }); memo.borrar('recientes'); }
+    if (num(pub.denuncias) + 1 >= DENUNCIAS_PARA_OCULTAR && pub.estado === 'activa' && !pub.revisada) { await bd.guardar('publicaciones/' + pub.id, { estado: 'revision' }); memo.borrar('recientes'); memo.borrar('datosVendedores'); }
     return { ok: true };
   });
   ruta('POST', '/bloqueos', async ({ req }) => {
@@ -1960,7 +2300,7 @@ function crearApp(deps) {
     await bd.guardar('publicaciones/' + p.id, b.accion === 'ocultar' ? { estado: 'oculta' } : { estado: 'activa', denuncias: 0, revisada: true });
     const l = await bd.consultar('denuncias', { donde: { publicacion: p.id }, limite: 200 });
     await Promise.all(l.map(d => bd.guardar('denuncias/' + d.id, { resuelta: true })));
-    memo.borrar('recientes');
+    memo.borrar('recientes'); memo.borrar('datosVendedores');
     return { ok: true };
   });
 
@@ -2005,16 +2345,26 @@ function crearApp(deps) {
       if (!pub || pub.estado !== 'activa') return null;
       const h = await hidratar(pub, null), a = h.autor || { nombre: '', apellido: '' }, quien = `${a.nombre || ''} ${a.apellido || ''}`.trim() || 'Wayshop';
       const prod = (h.productos || [])[0] || (h.propios || [])[0];
-      const titulo = h.combo ? `${h.combo.nombre} · ${pesosAR(h.combo.precio)}` : prod ? `${(h.propios || []).length > 1 && h.titulo ? h.titulo : prod.nombre}${prod.precio ? ' · ' + pesosAR(prod.precio) : ''}` : h.titulo || `Publicación de ${quien}`;
-      return { titulo, descripcion: limpio(h.texto, 200) || limpio(prod && prod.descripcion, 200) || `Publicado por ${quien} en Wayshop. Mirá los detalles y comprá directo.`,
-        imagen: fotoAbsoluta((await imagenesDePublicacion(pub))[0], origen), url: origen + camino };
+      const m2 = !!(prod && prod.servicio && prod.servicio.modo === 'm2');
+      const titulo = h.combo ? `${h.combo.nombre} · ${pesosAR(h.combo.precio)}` : prod ? `${(h.propios || []).length > 1 && h.titulo ? h.titulo : prod.nombre}${prod.precio ? ' · ' + pesosAR(prod.precio) + (m2 ? ' por m²' : '') : ''}` : h.titulo || `Publicación de ${quien}`;
+      const tj = await tarjetaDe('pub_' + pub.id);
+      return { titulo, descripcion: limpio(h.texto, 200) || limpio(prod && prod.descripcion, 200) || (h.servicio ? `Servicio de ${quien} en Wayshop. Mirá el servicio y contratá directo.` : `Publicado por ${quien} en Wayshop. Mirá los detalles y comprá directo.`),
+        imagen: fotoAbsoluta(tj || (await imagenesDePublicacion(pub))[0], origen), tarjeta: !!tj, url: origen + camino };
     }
     m = /^\/c\/([vc][a-z0-9]{6,20})$/.exec(camino);
     if (m) {
       const pf = await perfilPorId(m[1]);
       if (!pf || (pf.tipo === 'cliente' && pf.activo === false)) return null;
       const nombre = (pf.estetica && pf.estetica.nombre) || `Catálogo de ${`${pf.nombre || ''} ${pf.apellido || ''}`.trim()}`;
-      return { titulo: nombre, descripcion: `Mirá todos los productos de ${pf.nombre || 'este vendedor'} en Wayshop y comprá directo.`, imagen: fotoAbsoluta(pf.foto, origen), url: origen + camino };
+      const tj = await tarjetaDe('cat_' + pf.id);
+      return { titulo: nombre, descripcion: `Mirá todos los productos de ${pf.nombre || 'este vendedor'} en Wayshop y comprá directo.`, imagen: fotoAbsoluta(tj || pf.foto, origen), tarjeta: !!tj, url: origen + camino };
+    }
+    m = /^\/u\/([vc][a-z0-9]{6,20})$/.exec(camino);
+    if (m) {
+      const pf = await perfilPorId(m[1]);
+      if (!pf || (pf.tipo === 'cliente' && pf.activo === false)) return null;
+      const quien = `${pf.nombre || ''} ${pf.apellido || ''}`.trim() || 'Wayshop';
+      return { titulo: quien, descripcion: `${pf.ciudad ? pf.ciudad + ' · ' : ''}Mirá el perfil de ${pf.nombre || 'este emprendedor'} en Wayshop.`, imagen: fotoAbsoluta(pf.foto, origen), tarjeta: false, url: origen + camino };
     }
     m = /^\/t\/([vc][a-z0-9]{6,20})\/([\w-]{1,60})$/.exec(camino);
     if (m) {
@@ -2022,14 +2372,17 @@ function crearApp(deps) {
       if (!pf || pf.tipo !== 'vendedor') return null;
       const t = (await tiendasDe(pf.uid, await usuarioRW(pf.uid))).find(x => x.id === m[2] && !(pf.tiendasOcultas || []).includes(x.id));
       if (!t) return null;
-      return { titulo: t.nombre, descripcion: `${t.categoria} · La tienda de ${pf.nombre} en Wayshop. Mirá sus productos y comprá directo.`, imagen: fotoAbsoluta(pf.foto, origen), url: origen + camino };
+      const tj = await tarjetaDe('tienda_' + pf.id + '_' + t.id);
+      return { titulo: t.nombre, descripcion: `${t.categoria} · La tienda de ${pf.nombre} en Wayshop. Mirá sus productos y comprá directo.`, imagen: fotoAbsoluta(tj || pf.foto, origen), tarjeta: !!tj, url: origen + camino };
     }
     return null;
   }
+  const IMAGEN_PERMITIDA = /^(\/fotos\/[\w./-]+|https:\/\/([a-z0-9-]+\.)*revendeways\.shop\/[^\s"'<>]+|https:\/\/raw\.githubusercontent\.com\/webpagina729-sys\/[^\s"'<>]+)$/i;
   ruta('GET', '/imagen', async ({ q }) => {
     let u = '';
     if (q.get('pub')) { const pub = await pubPorId(q.get('pub')); if (pub && pub.estado === 'activa') u = (await imagenesDePublicacion(pub))[Math.max(0, Math.min(8, num(q.get('i'))))] || ''; }
     else if (q.get('perfil')) { const pf = await perfilPorId(q.get('perfil')); u = (pf && pf.foto) || ''; }
+    else if (q.get('src') && IMAGEN_PERMITIDA.test(q.get('src'))) u = q.get('src');
     if (!u) falla(404, 'Sin imagen');
     let cuerpo, tipo;
     if (String(u).startsWith('/fotos/')) {
@@ -2042,6 +2395,99 @@ function crearApp(deps) {
       cuerpo = r.body;
     } else falla(404, 'Sin imagen');
     return new Response(cuerpo, { headers: { 'Content-Type': tipo, 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'" } });
+  });
+  async function objetoPropio(s, b) {
+    if (b.pub) { const pub = await pubPorId(limpio(b.pub, 60)); if (!pub || pub.estado !== 'activa' || pub.uid !== s.uid) falla(403, 'Solo podés usar tus publicaciones'); return { clave: 'pub_' + pub.id, autorId: pub.autorId, tipo: 'pub', pub: pub.id }; }
+    if (b.catalogo) { const pf = await perfilPorId(limpio(b.catalogo, 30)); if (!pf || pf.uid !== s.uid) falla(403, 'Solo podés usar tu catálogo'); return { clave: 'cat_' + pf.id, autorId: pf.id, tipo: 'catalogo', perfil: pf.id }; }
+    if (b.tienda && b.vendedor) {
+      const pf = await perfilPorId(limpio(b.vendedor, 30)); if (!pf || pf.uid !== s.uid || pf.tipo !== 'vendedor') falla(403, 'Solo podés usar tus tiendas');
+      const t = (await tiendasDe(pf.uid, await usuarioRW(pf.uid))).find(x => x.id === limpio(b.tienda, 60)); if (!t) falla(404, 'No encontramos esa tienda');
+      return { clave: 'tienda_' + pf.id + '_' + t.id, autorId: pf.id, tipo: 'tienda', perfil: pf.id, tienda: t.id, tiendaNombre: t.nombre };
+    }
+    falla(400, 'Elegí qué compartir');
+  }
+  async function imagenPropia(s, u) {
+    if (env.DEMO && /^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(String(u || '')) && String(u).length < 3e6) return u;
+    const m = /^\/fotos\/([vc][a-z0-9]{6,20})\/[\w.-]+\.(jpg|png|webp)$/.exec(String(u || ''));
+    const pf = m && await perfilPorId(m[1]);
+    if (!pf || pf.uid !== s.uid) falla(400, 'La imagen no es válida');
+    return u;
+  }
+  ruta('POST', '/tarjetas', async ({ req }) => {
+    const s = await sesion(req), b = await cuerpo(req), o = await objetoPropio(s, b), imagen = await imagenPropia(s, b.imagen);
+    await limitar(s.uid, 'tarjetas', 60);
+    await bd.guardar('tarjetasRed/' + o.clave, { imagen, uid: s.uid, creadoEn: Date.now() });
+    return { guardada: true };
+  });
+  const tarjetaDe = async clave => { const t = await bd.leer('tarjetasRed/' + clave); return t && t.imagen ? t.imagen : ''; };
+
+  const VIDA_HISTORIA = DIA;
+  ruta('POST', '/historias', async ({ req }) => {
+    const s = await sesion(req), b = await cuerpo(req), o = await objetoPropio(s, b), imagen = await imagenPropia(s, b.imagen);
+    if (o.tipo === 'pub') { const pub = await pubPorId(o.pub); if (['cliente', 'experiencia'].includes(pub.tipo)) falla(400, 'Las historias son para publicaciones de venta'); }
+    await limitar(s.uid, 'historias', 20);
+    const id = idReciente();
+    const h = { uid: s.uid, autorId: o.autorId, tipo: o.tipo, pub: o.pub || '', perfil: o.perfil || '', tienda: o.tienda || '', tiendaNombre: o.tiendaNombre || '', imagen, creadoEn: Date.now(), estado: 'activa', vistas: 0 };
+    await bd.guardar('historiasRed/' + id, h);
+    memo.borrar('historias');
+    return { historia: { id, ...h } };
+  });
+  const historiasVivas = () => memo.usar('historias', 20 * 1000, async () => {
+    const desde = Date.now() - VIDA_HISTORIA;
+    return (await bd.consultar('historiasRed', { limite: 400 })).map(d => ({ id: d.id, ...d.datos })).filter(h => h.estado === 'activa' && num(h.creadoEn) > desde);
+  });
+  ruta('GET', '/historias', async ({ req }) => {
+    const v = await visitante(req);
+    let l = (await historiasVivas()).filter(h => !(v.bloqueados || []).includes(h.autorId));
+    const vistas = v.s ? ((await bd.leer('historiasVistasRed/' + v.s.uid)) || {}).vistas || {} : {};
+    await precargar([], l.map(h => h.autorId));
+    const pts = await puntosParaVos(v, l.map(h => ({ autorId: h.autorId, creadoEn: h.creadoEn, interacciones: num(h.vistas) })));
+    const grupos = new Map();
+    for (const h of l.sort((a, b) => num(a.creadoEn) - num(b.creadoEn))) {
+      const pf = await perfilPorId(h.autorId); if (!pf) continue;
+      let pub = null;
+      if (h.tipo === 'pub') { const p = await pubPorId(h.pub); if (!p || p.estado !== 'activa') continue; pub = await hidratar(p, v.lugar); }
+      const g = grupos.get(h.autorId) || { autor: tarjeta(pf, v.lugar), mia: !!v.s && h.uid === v.s.uid, puntos: 0, historias: [] };
+      g.puntos = Math.max(g.puntos, pts({ autorId: h.autorId, creadoEn: h.creadoEn, interacciones: num(h.vistas) }));
+      g.historias.push({ id: h.id, imagen: h.imagen, creadoEn: h.creadoEn, tipo: h.tipo, pub, perfil: h.perfil, tienda: h.tienda, tiendaNombre: h.tiendaNombre, vista: !!vistas[h.id], ...(g.mia ? { vistas: num(h.vistas) } : {}) });
+      grupos.set(h.autorId, g);
+    }
+    const lista = [...grupos.values()].map(g => ({ ...g, vistas: g.historias.every(x => x.vista) }));
+    lista.sort((a, b) => (b.mia - a.mia) || (a.vistas - b.vistas) || (b.puntos - a.puntos));
+    return { historias: lista.map(({ puntos, ...g }) => g) };
+  });
+  ruta('POST', '/historias/:id/vista', async ({ req, p }) => {
+    const s = await sesion(req), h = /^[\w-]{6,60}$/.test(p.id) ? await bd.leer('historiasRed/' + p.id) : null;
+    if (!h || h.estado !== 'activa') falla(404, 'Esta historia ya no está');
+    const r = 'historiasVistasRed/' + s.uid, d = (await bd.leer(r)) || {}, m = d.vistas && typeof d.vistas === 'object' ? d.vistas : {};
+    if (m[p.id]) return { vista: true };
+    const limite = Date.now() - 2 * DIA;
+    await bd.guardar(r, { vistas: { ...Object.fromEntries(Object.entries(m).filter(([, t]) => num(t) > limite)), [p.id]: Date.now() } });
+    if (h.uid !== s.uid) { await bd.sumar('historiasRed/' + p.id, { vistas: 1 }); await sumarAfinidad(s.uid, h.autorId, 1); }
+    memo.borrar('historias');
+    return { vista: true };
+  });
+  ruta('DELETE', '/historias/:id', async ({ req, p }) => {
+    const s = await sesion(req), h = /^[\w-]{6,60}$/.test(p.id) ? await bd.leer('historiasRed/' + p.id) : null;
+    if (!h || h.estado !== 'activa') falla(404, 'Esta historia ya no está');
+    if (h.uid !== s.uid) falla(403, 'Solo podés borrar tus historias');
+    await bd.guardar('historiasRed/' + p.id, { estado: 'borrada' });
+    memo.borrar('historias');
+    return { borrada: true };
+  });
+
+  ruta('POST', '/publicaciones/:id/consulta-combo', async ({ req, p }) => {
+    const { s, c } = await cliente(req), pub = await pubPorId(p.id);
+    if (!pub || pub.estado !== 'activa' || pub.tipo !== 'combo') falla(404, 'Este combo ya no está disponible');
+    const tel = await whatsappDelAutor(pub); if (!tel) falla(409, 'Este vendedor todavía no cargó su WhatsApp');
+    await limitar(s.uid, 'consultaCombo', 30);
+    const autor = await perfilPorId(pub.autorId), h = await hidratar(pub);
+    const faltan = (h.productos || []).filter(x => x.estado !== 'ok').map(x => x.nombre);
+    const msg = [`Hola ${autor ? primerNombre(autor.nombre) : ''}, soy ${primerNombre(c.nombre) || 'un cliente'} y vengo desde Wayshop.`.replace('Hola ,', 'Hola,'),
+      `Me interesa tu combo "${h.combo ? h.combo.nombre : 'Combo'}", pero puede que un producto ya no esté en stock${faltan.length ? ` (${faltan.join(', ')})` : ''}.`,
+      '¿Me contás qué tenés disponible? ¡Gracias!', `${DOMINIO_RED}/p/${pub.id}`].join('\n');
+    await sumarAfinidad(s.uid, pub.autorId, 2);
+    return { whatsapp: `https://wa.me/${tel}?text=${encodeURIComponent(msg)}` };
   });
   async function avisarPorConsulta(pub) {
     const ts = tokens(pub.texto || ''); if (!ts.length) return;
@@ -2126,6 +2572,19 @@ function crearApp(deps) {
     }
     return { ok: true };
   });
+  ruta('GET', '/push/clave', async () => ({ clave: env.VAPID_PUBLIC_KEY || '' }));
+  ruta('POST', '/push', async ({ req }) => {
+    const s = await sesion(req), b = await cuerpo(req), k = (b && b.keys) || {};
+    if (!endpointValido(b.endpoint) || !k.p256dh || !k.auth) falla(400, 'No se pudieron activar los avisos en este celular');
+    await limitar(s.uid, 'push', 20);
+    await bd.guardar('pushRed/' + (await idPush(String(b.endpoint))), { uid: s.uid, endpoint: String(b.endpoint), p256dh: limpio(k.p256dh, 200), auth: limpio(k.auth, 100), creadoEn: Date.now() });
+    return { ok: true };
+  });
+  ruta('DELETE', '/push', async ({ req }) => {
+    const s = await sesion(req), b = await cuerpo(req), id = 'pushRed/' + (await idPush(String(b.endpoint || '')));
+    const d = await bd.leer(id); if (d && d.uid === s.uid) await bd.borrar(id);
+    return { ok: true };
+  });
   ruta('GET', '/notificaciones', async ({ req }) => {
     const v = await miembro(req);
     const l = await bd.consultar('notificacionesRed', { donde: { uid: v.s.uid }, limite: 60 });
@@ -2135,14 +2594,28 @@ function crearApp(deps) {
       const a = await perfilPorId(d.datos.de);
       if (!a || v.bloqueados.includes(a.id)) continue;
       const x = d.datos;
-      notificaciones.push({ id: d.id, accion: x.accion, leida: !!x.leida, creadoEn: x.creadoEn, autor: tarjeta(a), pub: x.pub || '', titulo: x.titulo || '', tienda: x.tienda || '', tiendaNombre: x.tiendaNombre || '', vendedor: x.vendedor || '', texto: x.texto || '', estrellas: num(x.estrellas) || 0 });
+      notificaciones.push({ id: d.id, accion: x.accion, leida: !!x.leida, anulada: !!x.anulada, creadoEn: x.creadoEn, autor: tarjeta(a), pub: x.pub || '', titulo: x.titulo || '', tienda: x.tienda || '', tiendaNombre: x.tiendaNombre || '', vendedor: x.vendedor || '', texto: x.texto || '', estrellas: num(x.estrellas) || 0, compra: x.compra || '', ...(x.servicio ? { servicio: true } : {}), ...(x.calif ? { calif: true } : {}) });
     }
-    return { notificaciones, sinLeer: notificaciones.filter(x => !x.leida).length };
+    return { notificaciones, sinLeer: notificaciones.filter(x => !x.leida && !x.anulada).length };
+  });
+  ruta('POST', '/notificaciones/limpiar', async ({ req }) => {
+    const s = await sesion(req);
+    const l = await bd.consultar('notificacionesRed', { donde: { uid: s.uid }, limite: 200 });
+    const anuladas = l.filter(d => d.datos.anulada);
+    await Promise.all(anuladas.map(d => bd.borrar('notificacionesRed/' + d.id)));
+    return { borradas: anuladas.length };
   });
   ruta('GET', '/notificaciones/cuantas', async ({ req }) => {
     const s = await sesion(req, false);
     if (!s) return { sinLeer: 0 };
-    return { sinLeer: (await bd.consultar('notificacionesRed', { donde: { uid: s.uid, leida: false }, limite: 99 })).length };
+    await revisarAprobadosRW(s.uid).catch(() => {});
+    const l = (await bd.consultar('notificacionesRed', { donde: { uid: s.uid, leida: false }, limite: 99 })).map(d => d.datos);
+    const g = (await bd.consultar('notificacionesRed', { donde: { uid: s.uid, globo: true }, limite: 30 })).sort((a, b) => num(b.datos.creadoEn) - num(a.datos.creadoEn) || (b.id > a.id ? 1 : -1));
+    await precargar([], g.map(d => d.datos.de));
+    const globos = [];
+    for (const d of g.slice(0, 5)) { const de = await perfilPorId(d.datos.de); globos.push({ id: d.id, accion: d.datos.accion, compra: d.datos.compra || '', titulo: d.datos.titulo || '', vendedor: de ? { nombre: primerNombre(de.nombre), foto: de.foto || '' } : null }); }
+    const pc = await memo.usar('pc:' + s.uid, 60 * 1000, async () => porConfirmar(await comprasDe(s.uid)).length);
+    return { sinLeer: l.length, pedidosNuevos: l.filter(x => ['pedido', 'consulta'].includes(x.accion)).length, comprasNuevas: g.length, globos, porConfirmar: pc };
   });
   ruta('POST', '/notificaciones/leidas', async ({ req }) => {
     const s = await sesion(req);
@@ -2254,7 +2727,7 @@ function crearApp(deps) {
     let me;
     if (await bd.crear(r, { comentario: p.id, perfil: quien, uid: v.s.uid, creadoEn: Date.now() })) { await bd.sumar('comentariosPerfilRed/' + p.id, { meGusta: 1 }); me = true; }
     else { await bd.borrar(r); await bd.sumar('comentariosPerfilRed/' + p.id, { meGusta: -1 }); me = false; }
-    if (me && d.uid !== v.s.uid) await avisar(d.uid, quien, 'megusta_com', { texto: limpio(d.texto, 80), vendedor: d.perfil }, 'cp' + p.id);
+    if (me && d.uid !== v.s.uid) await avisar(d.uid, quien, 'megusta_com', { texto: limpio(d.texto, 80), vendedor: d.perfil, calif: true }, 'cp' + p.id);
     return { meGusta: me, total: Math.max(0, num(d.meGusta) + (me ? 1 : -1)) };
   });
   ruta('DELETE', '/perfil/comentarios/:id', async ({ req, p }) => {
@@ -2320,7 +2793,9 @@ function crearApp(deps) {
     if (vend) {
       const u = await usuarioRW(vend.uid), oc = vend.tiendasOcultas || [], actual = limpio(q.get('t'), 60);
       const ts = (await tiendasDe(vend.uid, u)).filter(x => x.activa && !oc.includes(x.id)).sort((a, b) => Number(b.id === actual) - Number(a.id === actual));
-      for (const x of ts) opciones.push({ tipo: 'tienda', vendedor: vend.id, tienda: x.id, nombre: x.nombre, categoria: x.categoria });
+      const ctx = await contexto();
+      const cuantos = t => productosDeTienda(ctx, u, t);
+      for (const x of ts) opciones.push({ tipo: 'tienda', vendedor: vend.id, tienda: x.id, nombre: x.nombre, categoria: x.categoria, productos: cuantos(x.id) });
     }
     return { opciones };
   });
@@ -2331,7 +2806,9 @@ function crearApp(deps) {
     if (!(await misPerfiles(v)).includes(p.id)) falla(403, 'Solo podés cambiar tu propio catálogo');
     const c = b.colores && typeof b.colores === 'object' ? b.colores : null, colores = {};
     if (c) for (const k of ['principal', 'pagina', 'fondo', 'contorno', 'nombre', 'precio', 'boton']) if (HEX.test(c[k] || '')) colores[k] = c[k].toUpperCase();
-    const estetica = { nombre: limpio(b.nombre, 60), colores: Object.keys(colores).length ? colores : null };
+    const previa = ((await perfilPorId(p.id)) || {}).estetica || {};
+    const portada = b.portada === undefined ? previa.portada || '' : fotosPropias([b.portada], p.id, 1)[0] || '';
+    const estetica = { nombre: limpio(b.nombre, 60), colores: Object.keys(colores).length ? colores : null, ...(portada ? { portada } : {}) };
     await bd.guardar('perfilesPublicos/' + p.id, { estetica }); memo.borrar('p:' + p.id);
     return { estetica };
   });
@@ -2356,30 +2833,189 @@ function crearApp(deps) {
         consultas: cuenta(['consulta', 'pedido']), oportunidades: cuenta(['consulta_match']), compartidos: cuenta(['compartio_pub', 'compartio_tienda']) },
     };
   });
+  const msDe = x => (typeof x === 'number' ? x : x && x.seconds ? x.seconds * 1000 : Date.parse(x) || 0);
+  function pedidoRWNormal(raw) {
+    const ep = String(raw.estadoAprobacion || raw.estadoPago || raw.estado || '').toLowerCase();
+    const estado = ep.includes('aprobad') || ep.includes('pagado') || ep === 'entregado' ? 'pagado' : ep.includes('rechazad') || ep.includes('no_aprobad') || ep.includes('cancelad') ? 'cancelado' : 'pendiente';
+    const prods = raw.productos || raw.items || [], cants = raw.cantidades || [], precios = raw.preciosIndividuales || raw.precios || [];
+    const items = prods.length && typeof prods[0] === 'string'
+      ? prods.map((nombre, i) => ({ nombre, cantidad: num(cants[i]) || 1, precio: num(precios[i]) }))
+      : (Array.isArray(prods) ? prods : []).map((it, i) => ({ nombre: it.nombre || it.name || '—', cantidad: num(it.cantidad || it.qty || 1) || 1, precio: num(it.precioFinal ?? it.precioCliente ?? it.precio ?? precios[i] ?? 0) }));
+    return { estado, items, total: items.reduce((n, it) => n + it.precio * it.cantidad, 0), fecha: msDe(raw.fechaCreacion) || msDe(raw.creadoEn) || fechaAR(raw.fecha),
+      cliente: String(raw.telefono || `${raw.nombre || ''} ${raw.apellido || ''}`).trim().toLowerCase(), nombre: raw.nombre || '', apellido: raw.apellido || '' };
+  }
+  function ventasTiendaRW(raws, desde) {
+    const l = raws.map(pedidoRWNormal), pag = l.filter(p => p.estado === 'pagado');
+    const facturacion = pag.reduce((n, p) => n + p.total, 0), prod = new Map(), cli = new Map();
+    for (const p of pag) {
+      for (const it of p.items) prod.set(it.nombre, (prod.get(it.nombre) || 0) + it.cantidad);
+      const k = p.cliente || 'sin-datos', c = cli.get(k) || { nombre: p.nombre, apellido: p.apellido, pedidos: 0, gastado: 0, primera: Infinity };
+      c.pedidos++; c.gastado += p.total; c.primera = Math.min(c.primera, p.fecha || Infinity); cli.set(k, c);
+    }
+    const cs = [...cli.values()];
+    return { porAprobar: l.filter(p => p.estado === 'pendiente').length, pagados: pag.length, facturacion, ticket: pag.length ? Math.round(facturacion / pag.length) : 0,
+      unidades: pag.reduce((n, p) => n + p.items.reduce((m, it) => m + it.cantidad, 0), 0),
+      masVendidos: [...prod.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([nombre, n]) => ({ nombre: limpio(nombre, 80), unidades: n })),
+      clientes: { total: cs.length, recurrentes: cs.filter(c => c.pedidos > 1).length, nuevos: cs.filter(c => c.primera >= desde && c.primera !== Infinity).length,
+        top: cs.sort((a, b) => b.gastado - a.gastado).slice(0, 5).map(c => ({ nombre: `${limpio(c.nombre, 30)} ${limpio(c.apellido, 30).slice(0, 1)}${c.apellido ? '.' : ''}`.trim() || 'Cliente', pedidos: c.pedidos, gastado: c.gastado })) } };
+  }
   const fechaAR = s => { const m = /(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(String(s || '')); return m ? Date.UTC(+m[3], +m[2] - 1, +m[1]) + 3 * 3600 * 1000 : 0; };
   ruta('GET', '/panel/pedidos', async ({ req }) => {
     const v = await miembro(req), uid = v.s.uid;
     const docs = (await bd.consultar('consultasRed', { donde: { vendedorUid: uid }, limite: 300 })).sort((a, b) => num(b.datos.creadoEn) - num(a.datos.creadoEn)).slice(0, 150);
-    const pubIds = [...new Set(docs.map(d => d.datos.publicacion))];
+    const pubIds = [...new Set(docs.flatMap(d => [d.datos.publicacion, ...(d.datos.items || []).map(it => it.pub).filter(Boolean)]))];
     const pubs = new Map((await bd.leerVarios(pubIds.map(id => 'publicaciones/' + id))).map((p, i) => [pubIds[i], p]));
-    await precargar([], docs.map(d => d.datos.compradorPerfil).filter(Boolean));
+    const rw = (await bd.consultar('pedidosRed', { donde: { vendedorUid: uid }, limite: 150 })).filter(d => d.datos.estado === 'enviado');
+    await precargar([], [...docs.map(d => d.datos.compradorPerfil), ...rw.map(d => d.datos.clientePerfil)].filter(Boolean));
     const pedidos = [];
     for (const d of docs) {
       const x = d.datos, p = pubs.get(x.publicacion), comp = x.compradorPerfil ? await perfilPorId(x.compradorPerfil) : null;
-      const items = (x.items || []).map(it => { const pr = ((p && p.propios) || []).find(y => y.pid === it.pid); return { nombre: pr ? pr.nombre : 'Producto', variante: it.variante || '', cantidad: Math.max(1, num(it.cantidad)), precio: num(it.precio), imagen: pr ? (pr.fotos || [])[0] || '' : '' }; });
-      pedidos.push({ id: d.id, estado: x.estado === 'aprobado' ? 'aprobado' : x.estado === 'pendiente' ? 'pendiente' : 'anterior', creadoEn: x.creadoEn, aprobadoEn: x.aprobadoEn || null,
-        publicacion: x.publicacion, titulo: p ? tituloPub({ id: x.publicacion, ...p }) : '', items, total: items.reduce((n, it) => n + it.cantidad * it.precio, 0), comprador: comp ? tarjeta(comp, v.lugar) : null });
+      const items = (x.items || []).map(it => { const pr = (((it.pub ? pubs.get(it.pub) : p) || {}).propios || []).find(y => y.pid === it.pid); return { nombre: pr ? pr.nombre : x.servicio ? 'Servicio' : 'Producto', variante: it.variante || '', cantidad: Math.max(1, num(it.cantidad)), precio: num(it.precio), ...(num(it.m2) ? { m2: num(it.m2) } : {}) }; });
+      pedidos.push({ id: d.id, origen: 'wayshop', ...(x.servicio ? { servicio: true } : {}), estado: await estadoConsulta(d.id, x), creadoEn: x.creadoEn, publicacion: x.publicacion, titulo: p ? tituloPub({ id: x.publicacion, ...p }) : '',
+        items, total: items.reduce((n, it) => n + it.cantidad * it.precio, 0), comprador: comp ? tarjeta(comp, v.lugar) : null });
     }
+    const leidos = await bd.leerVarios(rw.map(d => rutaPedidoRW(d.datos)));
+    for (let i = 0; i < rw.length; i++) {
+      const d = rw[i], x = d.datos, comp = x.clientePerfil ? await perfilPorId(x.clientePerfil) : null, est = await estadoPedidoRW(d.id, x, leidos[i]);
+      pedidos.push({ id: 'r_' + d.id, origen: 'rw', estado: est, creadoEn: x.creadoEn, numero: x.numero || null, titulo: x.combo || '', items: (x.items || []).map(it => ({ nombre: it.nombre, variante: it.detalle || '', cantidad: num(it.cantidad) || 1, precio: num(it.precio) })),
+        total: num(x.total), comprador: comp ? tarjeta(comp, v.lugar) : { id: '', nombre: x.clienteNombre || 'Cliente' } });
+    }
+    pedidos.sort((a, b) => num(b.creadoEn) - num(a.creadoEn));
     return { pedidos };
   });
-  ruta('POST', '/panel/pedidos/:id/aprobar', async ({ req, p }) => {
-    const v = await miembro(req), d = /^\d{13}[a-z0-9]{6}$/.test(p.id) ? await bd.leer('consultasRed/' + p.id) : null;
+  const borrarEstad = uid => [7, 15, 30, 90, 365].forEach(n => memo.borrar(`est:${uid}:${n}`));
+  async function cambiarConsulta(v, id, nuevo) {
+    const d = /^\d{13}[a-z0-9]{6}$/.test(id) ? await bd.leer('consultasRed/' + id) : null;
     if (!d || d.vendedorUid !== v.s.uid) falla(404, 'No encontramos este pedido');
-    if (d.estado === 'aprobado') return { estado: 'aprobado' };
-    if (d.estado !== 'pendiente') falla(409, 'Este pedido es anterior al panel de pedidos y no se puede aprobar');
-    await bd.guardar('consultasRed/' + p.id, { estado: 'aprobado', aprobadoEn: Date.now() });
-    memo.borrar(`est:${v.s.uid}:7`); memo.borrar(`est:${v.s.uid}:15`); memo.borrar(`est:${v.s.uid}:30`); memo.borrar(`est:${v.s.uid}:90`); memo.borrar(`est:${v.s.uid}:365`);
+    const ahora = await estadoConsulta(id, d);
+    if ((d.servicio ? ['preparando', 'enviado'] : ['confirmado', 'terminado']).includes(nuevo)) falla(400, d.servicio ? 'Elegí Confirmado, Trabajo terminado o Descartar' : 'Elegí Preparando, Enviado o Descartar');
+    const permitido = { preparando: ['pendiente'], enviado: ['pendiente', 'preparando'], confirmado: ['pendiente'], terminado: ['pendiente', 'confirmado'], descartado: ['pendiente', 'preparando', 'enviado', 'confirmado'] }[nuevo];
+    if (ahora === nuevo) return { estado: nuevo };
+    if (!permitido.includes(ahora)) falla(409, ahora === 'anterior' ? 'Este pedido es anterior al panel de pedidos' : 'Este pedido ya no se puede cambiar');
+    await bd.guardar('consultasRed/' + id, { estado: nuevo, [nuevo + 'En']: Date.now() });
+    const pub = await pubPorId(d.publicacion);
+    const AVISO = { preparando: 'compra_preparando', enviado: 'compra_enviada', confirmado: 'compra_confirmada', terminado: 'compra_terminada' };
+    if (nuevo !== 'descartado' && pub) await avisar(d.comprador, pub.autorId, AVISO[nuevo], { compra: 'w_' + id, pub: pub.id, titulo: tituloPub(pub), globo: true });
+    borrarEstad(v.s.uid);
+    return { estado: nuevo };
+  }
+  ruta('POST', '/panel/pedidos/:id/aprobar', async ({ req, p }) => cambiarConsulta(await miembro(req), p.id, 'preparando'));
+  ruta('POST', '/panel/pedidos/:id/estado', async ({ req, p }) => {
+    const v = await miembro(req), b = await cuerpo(req);
+    if (!['preparando', 'enviado', 'confirmado', 'terminado', 'descartado'].includes(b.estado)) falla(400, 'Elegí Preparando, Enviado o Descartar');
+    return cambiarConsulta(v, p.id, b.estado);
+  });
+  ruta('POST', '/panel/pedidos-rw/:id/:accion', async ({ req, p }) => {
+    const v = await miembro(req), d = /^\d{13}[a-z0-9]{6}$/.test(p.id) ? await bd.leer('pedidosRed/' + p.id) : null;
+    if (!d || d.vendedorUid !== v.s.uid || d.estado !== 'enviado') falla(404, 'No encontramos este pedido');
+    if (p.accion === 'ir') { if (!d.vendedorVio) await bd.guardar('pedidosRed/' + p.id, { vendedorVio: Date.now() }); return { ok: true }; }
+    if (p.accion !== 'aprobe') falla(404, 'Acción desconocida');
+    await bd.guardar('pedidosRed/' + p.id, { vendedorAprobo: Date.now(), vendedorVio: d.vendedorVio || Date.now() });
+    await avisarAprobadoRW(p.id, { ...d, vendedorAprobo: Date.now() });
+    borrarEstad(v.s.uid);
     return { estado: 'aprobado' };
+  });
+
+  const FINALES = ['entregado', 'descartado', 'anulado', 'no_llego', 'cancelado', 'rechazado', 'sin_confirmar', 'anterior'];
+  const ACCIONES_COMPRA = ['compra_preparando', 'compra_enviada', 'compra_aprobada', 'compra_confirmada', 'compra_terminada'];
+  async function estadoConsulta(id, x) {
+    let e = x.estado === 'aprobado' ? 'preparando' : x.estado;
+    if (!['pendiente', 'preparando', 'enviado', 'confirmado', 'terminado', 'entregado', 'descartado', 'anulado', 'no_llego'].includes(e)) return 'anterior';
+    if (e === 'pendiente' && Date.now() - num(x.creadoEn) > 7 * DIA) { e = 'anulado'; await bd.guardar('consultasRed/' + id, { estado: 'anulado', anuladoEn: Date.now() }); }
+    return e;
+  }
+  async function estadoPedidoRW(id, d, leido) {
+    if (d.noLlego) return 'no_llego';
+    const sit = await situacion(d, leido);
+    if (sit === 'entregado' || sit === 'cancelado') return sit;
+    if (sit === 'aprobado' || d.vendedorAprobo) return 'aprobado';
+    if (sit !== 'pendiente') return sit;
+    if (!d.vendedorVio && Date.now() - num(d.creadoEn) > 7 * DIA) return 'anulado';
+    return d.vendedorVio ? 'contactara' : 'recibido';
+  }
+  async function avisarAprobadoRW(id, d) {
+    if (d.avisadoAprobado || !d.clienteUid) return;
+    if (!(await bd.crear(`avisosRed/compra_aprobada_${id}`, { creadoEn: Date.now() }))) return;
+    await bd.guardar('pedidosRed/' + id, { avisadoAprobado: Date.now() });
+    await avisar(d.clienteUid, d.vendedorPerfil, 'compra_aprobada', { compra: 'r_' + id, pub: d.publicacion || '', titulo: d.combo || '', globo: true });
+  }
+  async function revisarAprobadosRW(clienteUid) {
+    return memo.usar('rwap:' + clienteUid, 60 * 1000, async () => {
+      const l = (await bd.consultar('pedidosRed', { donde: { clienteUid }, limite: 40 })).filter(d => d.datos.estado === 'enviado' && !d.datos.avisadoAprobado && !d.datos.entregadoEn);
+      if (!l.length) return 0;
+      const leidos = await bd.leerVarios(l.map(d => rutaPedidoRW(d.datos)));
+      for (let i = 0; i < l.length; i++) if ((await situacion(l[i].datos, leidos[i])) === 'aprobado') await avisarAprobadoRW(l[i].id, l[i].datos);
+      return l.length;
+    });
+  }
+  async function anotarCliente(vendedorUid, vendedorPerfil, clienteUid, clientePerfil) {
+    const r = `clientesVendedorRed/${vendedorPerfil}_${clienteUid}`;
+    await bd.guardar(r, { vendedorUid, vendedorPerfil, clienteUid, clientePerfil, ultima: Date.now() });
+    await bd.sumar(r, { compras: 1 });
+  }
+  async function comprasDe(uid) {
+    const [cs, ps] = await Promise.all([bd.consultar('consultasRed', { donde: { comprador: uid }, limite: 60 }), bd.consultar('pedidosRed', { donde: { clienteUid: uid }, limite: 60 })]);
+    const pubIds = [...new Set(cs.flatMap(d => [d.datos.publicacion, ...(d.datos.items || []).map(it => it.pub).filter(Boolean)]))];
+    const pubs = new Map((await bd.leerVarios(pubIds.map(id => 'publicaciones/' + id))).map((p, i) => [pubIds[i], p]));
+    const rw = ps.filter(d => d.datos.estado === 'enviado'), leidos = await bd.leerVarios(rw.map(d => rutaPedidoRW(d.datos)));
+    await precargar([], [...cs.map(d => (pubs.get(d.datos.publicacion) || {}).autorId), ...rw.map(d => d.datos.vendedorPerfil)].filter(Boolean));
+    const l = [];
+    for (const d of cs) {
+      const x = d.datos, p = pubs.get(x.publicacion), vend = p ? await perfilPorId(p.autorId) : null;
+      const items = (x.items || []).map(it => { const pr = (((it.pub ? pubs.get(it.pub) : p) || {}).propios || []).find(y => y.pid === it.pid); return { nombre: pr ? pr.nombre : x.servicio ? 'Servicio' : 'Producto', imagen: pr ? (pr.fotos || [])[0] || '' : '', detalle: [it.variante, num(it.m2) ? `${String(num(it.m2)).replace('.', ',')} m²` : ''].filter(Boolean).join(' · '), cantidad: Math.max(1, num(it.cantidad)), precio: num(it.precio) }; });
+      l.push({ id: 'w_' + d.id, origen: 'wayshop', ...(x.servicio ? { servicio: true } : {}), estado: await estadoConsulta(d.id, x), creadoEn: x.creadoEn, vendedor: vend ? tarjeta(vend) : null, items, total: items.reduce((n, it) => n + it.cantidad * it.precio, 0), publicacion: x.publicacion });
+    }
+    for (let i = 0; i < rw.length; i++) {
+      const d = rw[i], x = d.datos, vend = await perfilPorId(x.vendedorPerfil), est = await estadoPedidoRW(d.id, x, leidos[i]);
+      if (est === 'aprobado') await avisarAprobadoRW(d.id, x);
+      l.push({ id: 'r_' + d.id, origen: 'rw', estado: est, creadoEn: x.creadoEn, numero: x.numero || null, vendedor: vend ? tarjeta(vend) : null, items: x.items || [], total: num(x.total), entrega: x.entrega, calificado: x.calificado || 0, publicacion: x.publicacion || '' });
+    }
+    return l.sort((a, b) => num(b.creadoEn) - num(a.creadoEn));
+  }
+  const MEDIA_HORA = 30 * 60 * 1000;
+  const INICIO_CIRCUITO = Date.UTC(2026, 11, 30, 3);
+  const porConfirmar = l => l.filter(x => !FINALES.includes(x.estado) && (!x.servicio || x.estado === 'terminado') && num(x.creadoEn) >= INICIO_CIRCUITO && Date.now() - num(x.creadoEn) >= MEDIA_HORA);
+  async function sinComprasSinConfirmar(uid) {
+    const p = porConfirmar(await comprasDe(uid));
+    if (p.length) falla(409, 'Antes de comprar de nuevo, contanos si recibiste tu compra.', { confirmarCompras: true });
+  }
+  ruta('GET', '/mis-compras', async ({ req }) => {
+    const { s } = await cliente(req), compras = await comprasDe(s.uid);
+    return { compras, porConfirmar: porConfirmar(compras).map(x => x.id) };
+  });
+  ruta('POST', '/compras/:id/:accion', async ({ req, p }) => {
+    const { s, c } = await cliente(req);
+    if (!['recibido', 'no-llego'].includes(p.accion)) falla(404, 'Acción desconocida');
+    const m = /^([wr])_(\d{13}[a-z0-9]{6})$/.exec(p.id); if (!m) falla(404, 'No encontramos esta compra');
+    const col = m[1] === 'w' ? 'consultasRed' : 'pedidosRed', d = await bd.leer(`${col}/${m[2]}`);
+    if (!d || (m[1] === 'w' ? d.comprador : d.clienteUid) !== s.uid) falla(404, 'No encontramos esta compra');
+    const est = m[1] === 'w' ? await estadoConsulta(m[2], d) : (d.estado === 'enviado' ? await estadoPedidoRW(m[2], d) : 'anterior');
+    if (FINALES.includes(est)) return { estado: est };
+    memo.borrar('pc:' + s.uid);
+    const vendPerfil = m[1] === 'w' ? ((await pubPorId(d.publicacion)) || {}).autorId : d.vendedorPerfil;
+    if (p.accion === 'recibido') {
+      await bd.guardar(`${col}/${m[2]}`, m[1] === 'w' ? { estado: 'entregado', entregadoEn: Date.now() } : { entregadoEn: Date.now(), entregaMarcadaPor: 'cliente' });
+      if (vendPerfil) await Promise.all([sumarAfinidad(s.uid, vendPerfil, 4), avisar(d.vendedorUid, c.perfilId, 'compra_recibida', { compra: p.id, ...(d.servicio ? { servicio: true } : {}) })]);
+      if (m[1] === 'w' && d.servicio && d.publicacion) { await bd.sumar('publicaciones/' + d.publicacion, { interacciones: 5 * Math.max(1, num(d.peso)) }); memo.borrar('recientes'); memo.borrar('datosVendedores'); memo.borrar('pub:' + d.publicacion); }
+      borrarEstad(d.vendedorUid);
+      return { estado: 'entregado' };
+    }
+    await bd.guardar(`${col}/${m[2]}`, m[1] === 'w' ? { estado: 'no_llego', noLlego: Date.now() } : { noLlego: Date.now() });
+    if (vendPerfil) await avisar(d.vendedorUid, c.perfilId, 'compra_no_llego', { compra: p.id, ...(d.servicio ? { servicio: true } : {}) });
+    borrarEstad(d.vendedorUid);
+    return { estado: 'no_llego' };
+  });
+  ruta('POST', '/pedidos-vistos', async ({ req }) => {
+    const s = await sesion(req);
+    const l = (await bd.consultar('notificacionesRed', { donde: { uid: s.uid, leida: false }, limite: 200 })).filter(d => ['pedido', 'consulta'].includes(d.datos.accion));
+    await Promise.all(l.map(d => bd.guardar('notificacionesRed/' + d.id, { leida: true })));
+    return { vistos: l.length };
+  });
+  ruta('POST', '/compras-vistas', async ({ req }) => {
+    const s = await sesion(req), b = await cuerpo(req).catch(() => ({})), id = String((b && b.id) || '');
+    const l = (await bd.consultar('notificacionesRed', { donde: { uid: s.uid, globo: true }, limite: 99 })).filter(d => !id || d.id === id);
+    await Promise.all(l.map(d => bd.guardar('notificacionesRed/' + d.id, { leida: true, globo: false })));
+    return { vistas: l.length };
   });
   ruta('GET', '/panel/estadisticas', async ({ req, q }) => {
     const v = await miembro(req), uid = v.s.uid;
@@ -2391,20 +3027,26 @@ function crearApp(deps) {
       const mios = await misPerfiles(v);
       const pubs = (await Promise.all(mios.map(id => bd.consultar('publicaciones', { donde: { autorId: id }, limite: 300 })))).flat().map(d => ({ id: d.id, ...d.datos })).filter(x => x.estado !== 'eliminada');
       const nombreProp = new Map(pubs.flatMap(p => (p.propios || []).map(x => [x.pid, x.nombre])));
-      const todas = (await bd.consultar('consultasRed', { donde: { vendedorUid: uid }, limite: 1000 })).map(d => d.datos).sort((a, b) => a.creadoEn - b.creadoEn);
+      const vale = x => !['descartado', 'anulado'].includes(x.estado) && !(x.estado === 'pendiente' && ahora - num(x.creadoEn) > 7 * DIA);
+      const todas = (await bd.consultar('consultasRed', { donde: { vendedorUid: uid }, limite: 1000 })).map(d => d.datos).filter(vale).sort((a, b) => a.creadoEn - b.creadoEn);
       const primera = new Map(); for (const x of todas) if (!primera.has(x.comprador)) primera.set(x.comprador, x.creadoEn);
       const enPeriodo = todas.filter(x => x.creadoEn >= desde);
       const porDia = serie(), porProd = new Map(), compradores = new Map(), aprobadasPorDia = serie();
-      for (const x of todas) if (x.estado === 'aprobado' && num(x.aprobadoEn) >= desde) aprobadasPorDia[diaDe(x.aprobadoEn)]++;
+      for (const x of todas) { const t = num(x.aprobadoEn || x.preparandoEn || x.enviadoEn || x.confirmadoEn || x.terminadoEn); if (['aprobado', 'preparando', 'enviado', 'confirmado', 'terminado', 'entregado'].includes(x.estado) && t >= desde) aprobadasPorDia[diaDe(t)]++; }
+      const gastos = new Map();
       let unidades = 0, monto = 0;
       for (const x of enPeriodo) {
         porDia[diaDe(x.creadoEn)]++;
         compradores.set(x.comprador, (compradores.get(x.comprador) || 0) + 1);
+        { const g = gastos.get(x.comprador) || { perfil: x.compradorPerfil, gastado: 0, pedidos: 0 }; g.pedidos++; g.gastado += (x.items || []).reduce((n, it) => n + Math.max(1, num(it.cantidad)) * num(it.precio), 0); gastos.set(x.comprador, g); }
         for (const it of x.items || []) { const n = Math.max(1, num(it.cantidad)); unidades += n; monto += n * num(it.precio); const k = nombreProp.get(it.pid) || 'Producto'; porProd.set(k, (porProd.get(k) || 0) + n); }
       }
       const ventas = { compras: enPeriodo.length, unidades, monto, compradores: compradores.size,
         nuevos: [...compradores.keys()].filter(c => primera.get(c) >= desde).length, recurrentes: [...compradores.values()].filter(n => n > 1).length,
-        porDia, aprobadasPorDia, top: [...porProd.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([nombre, n]) => ({ nombre, unidades: n })) };
+        porDia, aprobadasPorDia, top: [...porProd.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([nombre, n]) => ({ nombre, unidades: n })), clientesTop: [] };
+      const mejores = [...gastos.values()].sort((a, b) => b.gastado - a.gastado).slice(0, 5);
+      await precargar([], mejores.map(g => g.perfil).filter(Boolean));
+      for (const g of mejores) { const pf = g.perfil ? await perfilPorId(g.perfil) : null; ventas.clientesTop.push({ nombre: pf ? `${primerNombre(pf.nombre)} ${pf.apellido ? String(pf.apellido).trim().charAt(0).toUpperCase() + '.' : ''}`.trim() || 'Cliente' : 'Cliente', gastado: g.gastado, pedidos: g.pedidos }); }
       const avisos = (await bd.consultar('notificacionesRed', { donde: { uid }, limite: 1000 })).map(d => d.datos).filter(x => num(x.creadoEn) >= desde);
       const GRUPOS = { meGusta: a => a.startsWith('megusta'), comentarios: a => ['comentario', 'respuesta', 'comentario_perfil'].includes(a), compartidos: a => a.startsWith('compartio'), seguidores: a => a === 'seguir', teBuscan: a => a === 'consulta_match' };
       const interacciones = {}; for (const k of Object.keys(GRUPOS)) interacciones[k] = { total: 0, porDia: serie() };
@@ -2420,14 +3062,9 @@ function crearApp(deps) {
         const peds = await verPedidos(await bd.consultar('pedidosRed', { donde: { vendedorUid: uid }, limite: 300 }).then(l => l.filter(d => d.datos.estado === 'enviado' && num(d.datos.creadoEn) >= desde)), 'vendedor');
         const estados = { pendiente: 0, aprobado: 0, entregado: 0, cancelado: 0 }; let montoW = 0; const aprobadosPorDia = serie();
         for (const p of peds) { estados[p.situacion] = (estados[p.situacion] || 0) + 1; if (['aprobado', 'entregado'].includes(p.situacion)) { montoW += num(p.total); aprobadosPorDia[diaDe(num(p.creadoEn))]++; } }
-        const porAprobar = (await bd.consultar(`usuarios/${uid}/pedidos`, { donde: { estado: 'pendiente' }, limite: 300 })).length;
-        const cli = (await bd.consultar(`usuarios/${uid}/clientes`, { limite: 1000 })).map(d => d.datos);
-        const st = u.estadisticas || {};
-        revende = { disponible: true, wayshop: { pedidos: peds.length, ...estados, monto: montoW, aprobadosPorDia }, porAprobar,
-          clientes: { total: cli.length, recurrentes: cli.filter(c => num(c.totalPedidos) > 1).length, nuevos: cli.filter(c => num(c.totalPedidos) <= 1 && fechaAR(c.ultimoPedido) >= desde).length,
-            top: cli.slice().sort((a, b) => num(b.totalGastado) - num(a.totalGastado)).slice(0, 5).map(c => ({ nombre: `${limpio(c.nombre, 30)} ${limpio(c.apellido, 30).slice(0, 1)}${c.apellido ? '.' : ''}`.trim() || 'Cliente', pedidos: num(c.totalPedidos), gastado: num(c.totalGastado) })) },
-          tienda: { pedidos: num(st.totalPedidos), productos: num(st.totalProductosVendidos), facturacion: num(st.facturacionTotal), ticket: num(st.ticketPromedio),
-            masVendidos: Object.entries(st.productosMasVendidos || {}).sort((a, b) => num(b[1]) - num(a[1])).slice(0, 5).map(([nombre, n]) => ({ nombre: limpio(nombre, 80), unidades: num(n) })) } };
+        const vr = ventasTiendaRW((await bd.consultar(`usuarios/${uid}/pedidos`, { limite: 500 })).map(d => d.datos), desde);
+        revende = { disponible: true, wayshop: { pedidos: peds.length, ...estados, monto: montoW, aprobadosPorDia }, porAprobar: vr.porAprobar,
+          clientes: vr.clientes, tienda: { pedidos: vr.pagados, productos: vr.unidades, facturacion: vr.facturacion, ticket: vr.ticket, masVendidos: vr.masVendidos } };
       }
       return { dias, desde, ventas, interacciones, topPubs, guardados, revende };
     });
@@ -2609,6 +3246,12 @@ function dependencias(env, catalogo) {
       if (!d) throw new Error('respuesta ilegible ' + r.status);
       return r.ok && d.ok && d.pedidoId ? d : { ok: false, error: d.error };
     },
+    async crearEnlaceTienda(datos, token) {
+      const r = await llamar('pedidos', '/slug', { method: 'POST', body: JSON.stringify(datos), headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token } });
+      const d = await r.json().catch(() => null);
+      if (!r.ok || !d || !d.ok) throw new Error('workerwebcliente /slug respondió ' + r.status);
+      return String(d.slugId || datos.slugId);
+    },
     async registrarLegales(x, req) {
       const r = await llamar('legales', '/', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ aceptacionId: crypto.randomUUID(), uid: x.uid, tipo: 'cliente', pedidoId: x.pedidoId || '', nombre: x.nombre, apellido: x.apellido, telefono: x.telefono,
         codigoVendedor: x.codigoVendedor, aceptado: true, aceptoTerminos: true, terminosCondicionesAceptado: true, politicaPrivacidadAceptado: true, versionDocumento: x.version || '1', fecha: x.fecha || '', hora: x.hora || '', timestamp: new Date().toISOString(),
@@ -2644,19 +3287,31 @@ function etiquetasVista(v) {
   const d = v ? v.descripcion : 'Vendedores de tu ciudad.';
   return `<title>${attr(t)}</title><meta name="description" content="${attr(d)}"><meta property="og:site_name" content="Wayshop"><meta property="og:type" content="website"><meta property="og:title" content="${attr(t)}"><meta property="og:description" content="${attr(d)}">`
     + (v && v.url ? `<meta property="og:url" content="${attr(v.url)}"><link rel="canonical" href="${attr(v.url)}">` : '')
-    + (v && v.imagen ? `<meta property="og:image" content="${attr(v.imagen)}"><meta property="og:image:alt" content="${attr(v.titulo)}"><meta name="twitter:card" content="summary_large_image">` : '<meta name="twitter:card" content="summary">');
+    + '<meta property="og:locale" content="es_AR">'
+    + (v && v.imagen ? `<meta property="og:image" content="${attr(v.imagen)}"><meta property="og:image:secure_url" content="${attr(v.imagen)}">${/\.jpe?g($|\?)/i.test(v.imagen) ? '<meta property="og:image:type" content="image/jpeg">' : ''}${v.tarjeta ? '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">' : ''}<meta property="og:image:alt" content="${attr(v.titulo)}"><meta name="twitter:card" content="summary_large_image">` : '<meta name="twitter:card" content="summary">');
 }
+const LECTOR_VISTA = /facebookexternalhit|facebot|whatsapp|telegrambot|twitterbot|slackbot|discordbot|linkedinbot|skypeuripreview|pinterest|vkshare|redditbot|embedly|applebot|googlebot|bingbot|ia_archiver/i;
+const vistaGenerica = url => ({ titulo: 'Wayshop', descripcion: 'La red social de emprendedores: comprá directo a vendedores de tu ciudad.', imagen: url.origin + '/wayshop-vista.jpg', tarjeta: true, url: url.origin + url.pathname });
 async function paginaCompartida(req, env, ctx, catalogo, url) {
-  const res = await env.ASSETS.fetch(new Request(new URL('/redsocial', url), { headers: req.headers }));
-  if (!res.ok) return res;
   let v = null;
   try {
     let cuentaOk = false; try { cuentaOk = !!JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_KEY).private_key; } catch (_) {}
-    if (cuentaOk && env.FIREBASE_PROJECT_ID && !env.FIREBASE_PROJECT_ID.startsWith('COPIAR')) { app = app || crearApp(dependencias(env, catalogo)); v = await app.vistaPrevia(url.pathname, url.origin); }
+    if (cuentaOk && env.FIREBASE_PROJECT_ID && !env.FIREBASE_PROJECT_ID.startsWith('COPIAR')) {
+      app = app || crearApp(dependencias(env, catalogo));
+      v = await Promise.race([app.vistaPrevia(url.pathname, url.origin), new Promise(ok => setTimeout(() => ok(null), 2000))]);
+    }
   } catch (e) { console.warn('vista previa:', e && e.message); }
+  if (!v) v = vistaGenerica(url);
+  else if (!v.imagen) v = { ...v, imagen: url.origin + '/wayshop-vista.jpg', tarjeta: true };
+  if (LECTOR_VISTA.test(req.headers.get('User-Agent') || '')) {
+    const html = `<!doctype html><html lang="es"><head><meta charset="utf-8">${etiquetasVista(v)}</head><body><a href="${attr(v.url)}">${attr(v.titulo)}</a></body></html>`;
+    return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300' } });
+  }
+  const res = await env.ASSETS.fetch(new Request(new URL('/redsocial', url), { headers: req.headers }));
+  if (!res.ok) return res;
   const html = (await res.text()).replace(/<title>[^<]*<\/title>/, etiquetasVista(v)).replace('src="config.js"', 'src="/config.js"').replace(/src="wayshop\.png"/g, 'src="/wayshop.png"');
   const h = new Headers(res.headers); h.set('Content-Type', 'text/html; charset=utf-8'); h.set('Cache-Control', 'public, max-age=120'); h.delete('Content-Length'); h.delete('ETag');
-  return new Response(html, { status: v ? 200 : 404, headers: h });
+  return new Response(html, { status: 200, headers: h });
 }
 export default {
   async fetch(req, env, ctx, catalogo) {
@@ -2666,7 +3321,7 @@ export default {
       if (!o) return new Response('No encontrada', { status: 404 });
       return new Response(o.body, { headers: { 'Content-Type': o.httpMetadata.contentType, 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'" } });
     }
-    if (req.method === 'GET' && /^\/(p|t|c)\/[\w/-]+$/.test(url.pathname) && env.ASSETS) return paginaCompartida(req, env, ctx, catalogo, url);
+    if (req.method === 'GET' && /^\/(p|t|c|u)\/[\w/-]+$/.test(url.pathname) && env.ASSETS) return paginaCompartida(req, env, ctx, catalogo, url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS ? env.ASSETS.fetch(req) : Response.json({ ok: true, servicio: 'red-social', ayuda: 'API en /api/*' });
     let cuentaOk = false; try { cuentaOk = !!JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_KEY).private_key; } catch (_) {}
     if (url.pathname === '/api/salud') {
@@ -2678,5 +3333,5 @@ export default {
     app = app || crearApp(dependencias(env, catalogo));
     return app.atender(req, p => ctx.waitUntil(p));
   },
-  _interno: { crearApp, bdMemoria, bdFirestore, dependencias, etiquetasVista, paginaCompartida, whatsappAR, precioVenta, opcionesDe, tokens, parecidas, categoriaDePalabra },
+  _interno: { crearApp, bdMemoria, bdFirestore, dependencias, etiquetasVista, paginaCompartida, whatsappAR, precioVenta, opcionesDe, tokens, parecidas, categoriaDePalabra, configEnlaceRW, enlaceActualizarCombo },
 };
