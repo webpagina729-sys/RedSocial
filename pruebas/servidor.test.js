@@ -188,7 +188,7 @@ test('publicaciones del cliente: inicio, perfil, pausar y borrar', async () => {
 test('recomendaciones: aprende de lo que busca y prioriza su ciudad', async () => {
   const x = armar(); await conCliente(x);
   assert.equal((await x.api('GET', '/recomendados', { uid: 'cli_ana' })).personalizado, false);
-  const b = await x.api('GET', '/buscar?q=perfunes', { uid: 'cli_ana' });
+  const b = await x.api('GET', '/buscar?q=perfumes', { uid: 'cli_ana' });
   assert.equal(b.publicaciones[0].tipo, 'promocion');
   const r = await x.api('GET', '/recomendados', { uid: 'cli_ana' });
   assert.equal(r.personalizado, true); assert.ok(r.productos.every(p => p.cat === 'perfumes')); assert.equal(r.productos[0].vendedor.mismaCiudad, true);
@@ -350,6 +350,19 @@ test('buscador: solo vendedores registrados en Wayshop y con actividad en la úl
   const movido = armar({ [kMartin]: viejo, 'notificacionesRed/0000000000001aaaaaa': { uid: 'ven_lucia', de: 'vdemomartin1', accion: 'megusta', leida: false, creadoEn: Date.now() - 3600e3 } });
   const r3 = await movido.api('GET', '/buscar?q=termo');
   assert.ok(nombres(r3).has('Martín')); assert.ok(r3.publicaciones.some(p => p.autor.id === 'vdemomartin1'));
+});
+test('buscador: cada palabra tiene que estar entera; la que se está escribiendo busca por el comienzo', async () => {
+  const x = armar(); await conCliente(x);
+  const nombres = r => r.productos.map(p => p.nombre.toLowerCase());
+  const a = await x.api('GET', '/buscar?q=zapatilla', { uid: 'cli_ana' });
+  assert.ok(a.productos.length >= 1 && nombres(a).every(n => n.includes('zapatilla')));
+  assert.deepEqual(nombres(await x.api('GET', '/buscar?q=zapatillas', { uid: 'cli_ana' })).sort(), nombres(a).sort());
+  const dos = await x.api('GET', '/buscar?q=zapatilla urbana', { uid: 'cli_ana' });
+  assert.ok(dos.productos.every(p => /zapatilla/i.test(p.nombre) && /urbana/i.test(p.nombre)));
+  assert.deepEqual((await x.api('GET', '/buscar?q=zapatilla alfajor', { uid: 'cli_ana' })).productos, []);
+  assert.deepEqual((await x.api('GET', '/buscar?q=zapatila', { uid: 'cli_ana' })).productos, []);
+  assert.ok((await x.api('GET', '/buscar?q=zapat&vivo=1&parcial=1', { uid: 'cli_ana' })).productos.length >= 1);
+  assert.deepEqual((await x.api('GET', '/buscar?q=zapat', { uid: 'cli_ana' })).productos, []);
 });
 test('buscador: mientras escribe no guarda intereses', async () => {
   const x = armar(); await conCliente(x);
@@ -670,12 +683,12 @@ test('notificaciones: me gusta, comentarios, compartidos y consultas', async () 
   assert.equal((await x.api('POST', '/compartidos', { uid: null, body: { publicacion: p.id } })).s, 200);
   const c = await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid: p.propios[0].pid, variante: 'M' }] } }); assert.equal(c.s, 200, c.error);
   let n = await x.api('GET', '/notificaciones', { uid: 'cli_ana' });
-  assert.equal(n.notificaciones.filter(z => z.anulada).length, 1, 'el me gusta que se sacó queda anulado');
+  assert.deepEqual(n.notificaciones.filter(z => z.anulada).map(z => z.accion).sort(), ['megusta_pub', 'quito_megusta'], 'el me gusta que se sacó queda anulado');
   n.notificaciones = n.notificaciones.filter(z => !z.anulada);
-  assert.deepEqual(n.notificaciones.map(z => z.accion).sort(), ['comentario', 'compartio_pub', 'megusta_pub', 'pedido']);
-  assert.equal(n.sinLeer, 4); assert.equal(n.notificaciones[0].autor.apellido, 'Gómez'); assert.equal(n.notificaciones.find(z => z.accion === 'comentario').texto, '¿Tenés talle M?');
+  assert.deepEqual(n.notificaciones.map(z => z.accion).sort(), ['comentario', 'compartio_pub', 'config_horario', 'megusta_pub', 'pedido']);
+  assert.equal(n.sinLeer, 5); n.notificaciones = n.notificaciones.filter(z => z.accion !== 'config_horario'); assert.equal(n.notificaciones[0].autor.apellido, 'Gómez'); assert.equal(n.notificaciones.find(z => z.accion === 'comentario').texto, '¿Tenés talle M?');
   assert.ok(n.notificaciones.every(z => z.pub === p.id && z.titulo === 'Remeras'));
-  assert.equal((await x.api('GET', '/notificaciones/cuantas', { uid: 'cli_ana' })).sinLeer, 4);
+  assert.equal((await x.api('GET', '/notificaciones/cuantas', { uid: 'cli_ana' })).sinLeer, 5);
   assert.equal((await x.api('GET', '/notificaciones/cuantas', { uid: null })).sinLeer, 0);
   await x.api('POST', '/notificaciones/leidas', { uid: 'cli_ana' });
   assert.equal((await x.api('GET', '/notificaciones/cuantas', { uid: 'cli_ana' })).sinLeer, 0);
@@ -745,9 +758,9 @@ test('comentarios: me gusta, respuestas con etiqueta y avisos', async () => {
   const l = await x.api('GET', `/publicaciones/${p.id}/comentarios?todos=1`, { uid: 'cli_ana' });
   const k1 = l.comentarios.find(z => z.id === c1.id), k2 = l.comentarios.find(z => z.id !== c1.id);
   assert.equal(k1.meGusta, 1); assert.equal(k1.meGustaMio, true); assert.equal(k2.menciona.nombre, 'Ana');
-  const n2 = (await x.api('GET', '/notificaciones', { uid: 'cli_dos' })).notificaciones.map(z => z.accion).sort();
+  const n2 = (await x.api('GET', '/notificaciones', { uid: 'cli_dos' })).notificaciones.filter(z => !z.anulada).map(z => z.accion).sort();
   assert.deepEqual(n2, ['megusta_com', 'respuesta']);
-  assert.deepEqual((await x.api('GET', '/notificaciones', { uid: 'cli_ana' })).notificaciones.map(z => z.accion).sort(), ['comentario', 'comentario']);
+  assert.deepEqual((await x.api('GET', '/notificaciones', { uid: 'cli_ana' })).notificaciones.map(z => z.accion).sort(), ['comentario', 'comentario', 'config_horario']);
 });
 test('una consulta avisa a vendedores que tienen lo que se busca, y el panel de gestión', async () => {
   const x = armar(); await conCliente(x);
@@ -778,7 +791,7 @@ test('seguir, me gusta del perfil y del catálogo, y opciones del catálogo del 
   r = await x.api('POST', `/perfil/${ana}/megusta`, { uid: 'cli_dos', body: { que: 'catalogo' } }); assert.equal(r.total, 0);
   await x.api('POST', `/perfil/${ana}/megusta`, { uid: 'cli_dos', body: { que: 'catalogo' } });
   assert.equal((await x.api('POST', `/perfil/${ana}/megusta`, { uid: 'cli_ana', body: { que: 'perfil' } })).s, 400);
-  const n = (await x.api('GET', '/notificaciones', { uid: 'cli_ana' })).notificaciones.map(z => z.accion).sort();
+  const n = (await x.api('GET', '/notificaciones', { uid: 'cli_ana' })).notificaciones.filter(z => !z.anulada).map(z => z.accion).sort();
   assert.deepEqual(n, ['megusta_catalogo', 'megusta_perfil', 'seguir']);
   const o = await x.api('GET', '/perfil/vdemolucia01/catalogos?t=perfumes', { uid: null }); assert.equal(o.s, 200, o.error);
   assert.ok(o.opciones.length >= 2); assert.deepEqual([o.opciones[0].tipo, o.opciones[0].tienda], ['tienda', 'perfumes']);
@@ -1098,6 +1111,53 @@ test('inicio para vos: seguidos primero, después lo reciente de la ciudad y lo 
   assert.ok(pos('zzpopular01') < pos('zznada00001'), 'más interacciones, mejor posición');
 });
 
+test('disponibilidad horaria: recordatorio, configuración, fuera de horario y vendedores similares', async () => {
+  const x = armar(); await conCliente(x); await conCliente(x, 'cli_dos');
+  assert.equal((await x.api('GET', '/notificaciones/cuantas', { uid: 'cli_ana' })).faltaHorario, false);
+  const p = await venta(x);
+  assert.equal((await x.api('GET', '/notificaciones/cuantas', { uid: 'cli_ana' })).faltaHorario, true);
+  assert.equal((await x.api('GET', '/horario', { uid: 'cli_ana' })).configurado, false);
+  const aviso = (await x.api('GET', '/notificaciones', { uid: 'cli_ana' })).notificaciones.filter(z => z.accion === 'config_horario' && !z.anulada);
+  assert.equal(aviso.length, 1); assert.equal(aviso[0].autor.id, '');
+  assert.equal((await x.api('PUT', '/horario', { uid: 'cli_ana', body: { dias: [], franjas: [{ d: '08:00', h: '12:00' }] } })).s, 400);
+  assert.equal((await x.api('PUT', '/horario', { uid: 'cli_ana', body: { dias: [1], franjas: [{ d: '12:00', h: '08:00' }] } })).s, 400);
+  const r = await x.api('PUT', '/horario', { uid: 'cli_ana', body: { dias: [1, 2, 3, 4, 5, 6], franjas: [{ d: '08:00', h: '12:00' }, { d: '14:00', h: '20:00' }], sabado: [{ d: '09:00', h: '13:00' }], manual: 'cerrado' } });
+  assert.equal(r.s, 200, r.error); assert.equal(r.abierto, false);
+  assert.equal(r.texto, 'de lunes a viernes de 8 a 12 y de 14 a 20; los sábados de 9 a 13');
+  assert.equal((await x.api('GET', '/notificaciones/cuantas', { uid: 'cli_ana' })).faltaHorario, false);
+  assert.ok(!(await x.api('GET', '/notificaciones', { uid: 'cli_ana' })).notificaciones.some(z => z.accion === 'config_horario' && !z.anulada), 'el recordatorio se va');
+  const c = await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid: p.propios[0].pid, variante: 'M' }] } });
+  assert.equal(c.s, 409); assert.equal(c.cerrado, true); assert.match(c.error, /cerró por hoy/); assert.match(c.horario, /lunes a viernes/);
+  const hoy = (await x.api('GET', '/horario', { uid: 'cli_ana' })).hoy;
+  const rv = await x.api('PUT', '/horario', { uid: 'cli_ana', body: { siempre: true, vacaciones: { desde: hoy, hasta: '2099-12-31' } } }); assert.equal(rv.s, 200, rv.error);
+  assert.match((await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid: p.propios[0].pid, variante: 'M' }] } })).error, /vacaciones hasta el 31\/12/);
+  await x.api('PUT', '/horario', { uid: 'cli_ana', body: { siempre: true } });
+  assert.equal((await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid: p.propios[0].pid, variante: 'M' }] } })).s, 200);
+  const sim = await x.api('GET', '/vendedores/similares?de=' + p.autor.id, { uid: 'cli_dos' }); assert.equal(sim.s, 200, sim.error);
+  assert.ok(sim.vendedores.every(v => v.vendedor.id !== p.autor.id));
+  const dis = await x.api('GET', '/vendedores/disponibles', { uid: 'cli_dos' }); assert.equal(dis.s, 200, dis.error);
+  assert.ok(dis.vendedores.length >= 1 && dis.vendedores.every(v => v.productos.length >= 1));
+  await x.api('PUT', '/horario', { uid: 'cli_ana', body: { siempre: true, manual: 'cerrado' } });
+  assert.ok(!(await x.api('GET', '/vendedores/disponibles', { uid: 'cli_dos' })).vendedores.some(v => v.vendedor.id === p.autor.id), 'cerrado no aparece en disponibles');
+});
+test('deshacer: dejar de seguir, borrar la calificación y ocultar notificaciones', async () => {
+  const x = armar(); await conCliente(x); await conCliente(x, 'cli_dos');
+  const ana = (await x.api('GET', '/cuenta', { uid: 'cli_ana' })).cuenta.perfilId;
+  const ver = async () => (await x.api('GET', '/notificaciones', { uid: 'cli_ana' })).notificaciones.filter(z => !z.anulada);
+  await x.api('POST', `/perfil/${ana}/seguir`, { uid: 'cli_dos' });
+  await x.api('POST', `/perfil/${ana}/seguir`, { uid: 'cli_dos' });
+  assert.deepEqual((await ver()).map(z => [z.accion, z.autor.nombre]), [['dejo_seguir', 'Un usuario']]);
+  const c = await x.api('POST', `/perfil/${ana}/comentarios`, { uid: 'cli_dos', body: { texto: 'Muy buena atención', estrellas: 5 } }); assert.equal(c.s, 200, c.error);
+  assert.ok((await ver()).some(z => z.accion === 'comentario_perfil'));
+  assert.equal((await x.api('DELETE', `/perfil/comentarios/${c.comentario.id}`, { uid: 'cli_dos' })).s, 200);
+  const l = await ver();
+  assert.ok(!l.some(z => z.accion === 'comentario_perfil'), 'la calificación borrada ya no aparece');
+  assert.ok(l.some(z => z.accion === 'borro_calif' && z.autor.nombre === 'Un usuario'));
+  assert.equal((await x.api('POST', '/notificaciones/ocultar', { uid: 'cli_dos', body: { ids: [l[0].id] } })).ocultas, 0);
+  assert.equal((await x.api('POST', '/notificaciones/ocultar', { uid: 'cli_ana', body: { ids: [l[0].id] } })).ocultas, 1);
+  assert.ok(!(await ver()).some(z => z.id === l[0].id));
+  assert.equal((await x.api('POST', '/notificaciones/ocultar', { uid: 'cli_ana', body: { ids: [] } })).s, 400);
+});
 test('notificaciones anuladas: sacar el me gusta o borrar el comentario las anula y se limpian', async () => {
   const x = armar(); await conCliente(x); await conCliente(x, 'cli_dos');
   const p = await venta(x);
@@ -1107,14 +1167,18 @@ test('notificaciones anuladas: sacar el me gusta o borrar el comentario las anul
   await x.api('POST', `/publicaciones/${p.id}/megusta`, { uid: 'cli_dos' });
   let n = await ver();
   assert.equal(n.filter(z => z.accion === 'megusta_pub' && !z.anulada).length, 0, 'al sacar el me gusta queda anulada');
-  assert.equal((await x.api('GET', '/notificaciones/cuantas', { uid: 'cli_ana' })).sinLeer, 0, 'la anulada no cuenta como sin leer');
+  const q1 = n.filter(z => z.accion === 'quito_megusta' && !z.anulada);
+  assert.equal(q1.length, 1); assert.equal(q1[0].autor.nombre, 'Un usuario'); assert.equal(q1[0].autor.id, '');
+  assert.equal((await x.api('GET', '/notificaciones/cuantas', { uid: 'cli_ana' })).sinLeer, 2, 'la anulada no cuenta como sin leer (quedan "quitó su me gusta" y "configurá tu horario")');
   await x.api('POST', `/publicaciones/${p.id}/megusta`, { uid: 'cli_dos' });
   assert.equal((await ver()).filter(z => z.accion === 'megusta_pub' && !z.anulada).length, 1, 'si vuelve a dar me gusta, llega otra vez');
+  assert.equal((await ver()).filter(z => z.accion === 'quito_megusta' && !z.anulada).length, 0, 'y el aviso de "quitó" se va');
   const c = await x.api('POST', `/publicaciones/${p.id}/comentarios`, { uid: 'cli_dos', body: { texto: 'Qué lindo' } });
   await x.api('POST', `/publicaciones/${p.id}/comentarios`, { uid: 'cli_dos', body: { texto: 'Otro comentario' } });
   assert.equal((await x.api('DELETE', `/comentarios/${c.comentario.id}`, { uid: 'cli_dos' })).s, 200);
   n = await ver();
   assert.deepEqual(n.filter(z => z.accion === 'comentario' && !z.anulada).map(z => z.texto), ['Otro comentario'], 'solo se anula el comentario borrado');
+  assert.equal(n.filter(z => z.accion === 'borro_comentario' && !z.anulada).length, 1, 'llega "Un usuario eliminó su comentario"');
   await x.api('POST', '/perfil/vdemolucia01/megusta', { uid: 'cli_dos', body: { que: 'perfil' } });
   await x.api('POST', '/perfil/vdemolucia01/megusta', { uid: 'cli_dos', body: { que: 'perfil' } });
   const deLucia = (await x.api('GET', '/notificaciones', { uid: 'ven_lucia' })).notificaciones.filter(z => z.accion === 'megusta_perfil');
