@@ -1111,6 +1111,30 @@ test('inicio para vos: seguidos primero, después lo reciente de la ciudad y lo 
   assert.ok(pos('zzpopular01') < pos('zznada00001'), 'más interacciones, mejor posición');
 });
 
+test('avisos al celular por me gusta, comentarios y compartidos (y no repite en 10 minutos)', async () => {
+  const enviados = [], x = armar({}, { enviarPush: async (sub, datos) => { enviados.push(datos); return 'ok'; } });
+  await conCliente(x); await conCliente(x, 'cli_dos');
+  const p = await venta(x);
+  await x.api('POST', `/publicaciones/${p.id}/megusta`, { uid: 'cli_dos' });
+  assert.equal(enviados.length, 0);
+  await x.api('POST', `/publicaciones/${p.id}/megusta`, { uid: 'cli_dos' });
+  assert.equal((await x.api('POST', '/push', { uid: 'cli_ana', body: { endpoint: 'https://fcm.googleapis.com/fcm/send/z9', keys: { p256dh: 'BAAA', auth: 'AAAA' } } })).s, 200);
+  const c = await x.api('POST', `/publicaciones/${p.id}/comentarios`, { uid: 'cli_dos', body: { texto: 'Me encanta, ¿tenés en rojo?' } });
+  assert.equal(c.s, 200, c.error);
+  assert.equal(enviados.length, 1); assert.match(enviados[0].titulo, /comentario/); assert.match(enviados[0].texto, /comentó tu publicación/);
+  assert.equal(enviados[0].enlace, '/redsocial#/publicacion/' + p.id);
+  await x.api('POST', `/publicaciones/${p.id}/comentarios`, { uid: 'cli_dos', body: { texto: 'Otra pregunta' } });
+  assert.equal(enviados.length, 1);
+  assert.equal((await x.api('POST', '/compartidos', { uid: 'cli_dos', body: { publicacion: p.id } })).s, 200);
+  assert.equal(enviados.length, 2); assert.match(enviados[1].texto, /compartió tu publicación/);
+  const p2 = await venta(x);
+  await x.api('POST', `/publicaciones/${p2.id}/megusta`, { uid: 'cli_dos' });
+  assert.match(enviados[enviados.length - 1].texto, /le gusta tu publicación/);
+  assert.equal(enviados[enviados.length - 1].tag, 'ws-megusta_pub-p' + p2.id);
+  const antes = enviados.length;
+  await x.api('POST', `/perfil/${p.autor.id}/seguir`, { uid: 'cli_dos' });
+  assert.equal(enviados.length, antes);
+});
 test('disponibilidad horaria: recordatorio, configuración, fuera de horario y vendedores similares', async () => {
   const x = armar(); await conCliente(x); await conCliente(x, 'cli_dos');
   assert.equal((await x.api('GET', '/notificaciones/cuantas', { uid: 'cli_ana' })).faltaHorario, false);
