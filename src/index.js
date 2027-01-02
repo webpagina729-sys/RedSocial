@@ -19,4 +19,5 @@ const RUTAS_PUBLICADOR = new Set(['/publicador.js', '/api/publicador.js']);
 
 export default {
   fetch: (req, env, ctx) => (RUTAS_PUBLICADOR.has(new URL(req.url).pathname) ? servirPublicador(req) : red.fetch(req, env, ctx, catalogo)),
+  scheduled: (evento, env, ctx) => red.scheduled(evento, env, ctx, catalogo),
 };
