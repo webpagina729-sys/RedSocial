@@ -167,7 +167,7 @@ export async function simularPagoMP(bd, url, aprobar = true) {
   const nuevo = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   if (id.startsWith('pref')) {
     const pid = nuevo('pay'), it = (d.items || [])[0] || {};
-    await bd.guardar('demoMP/' + pid, { id: pid, status: aprobar ? 'approved' : 'rejected', external_reference: d.external_reference, transaction_amount: it.unit_price || 0 });
+    await bd.guardar('demoMP/' + pid, { id: pid, status: aprobar ? 'approved' : 'rejected', external_reference: d.external_reference, transaction_amount: it.unit_price || 0, currency_id: it.currency_id || 'ARS' });
     return [{ type: 'payment', id: pid }];
   }
   if (!aprobar) return [];
@@ -175,6 +175,12 @@ export async function simularPagoMP(bd, url, aprobar = true) {
   const ap = nuevo('ap');
   await bd.guardar('demoMP/' + ap, { id: ap, preapproval_id: id, status: 'processed', transaction_amount: (d.auto_recurring || {}).transaction_amount || 0, payment: { id: nuevo('pay'), status: 'approved' } });
   return [{ type: 'subscription_preapproval', id }, { type: 'subscription_authorized_payment', id: ap }];
+}
+export async function simularDevolucionMP(bd, idPago, estado = 'refunded') {
+  const d = await bd.leer('demoMP/' + idPago);
+  if (d && d.payment) { await bd.guardar('demoMP/' + idPago, { payment: { ...d.payment, status: estado } }); return [{ type: 'subscription_authorized_payment', id: idPago }]; }
+  await bd.guardar('demoMP/' + idPago, { status: estado });
+  return [{ type: 'payment', id: idPago }];
 }
 export async function firmarAvisoMP(secreto, dataId, requestId = 'req-demo') {
   const ts = String(Math.floor(Date.now() / 1000)), man = `id:${dataId};request-id:${requestId};ts:${ts};`;
