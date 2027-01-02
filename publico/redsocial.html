@@ -1352,7 +1352,7 @@ dialog.cal-sv { width: min(380px, calc(100vw - 32px)); text-align: center; }
 @media (prefers-reduced-motion: reduce) { .gv-globo { animation: none; } }
 .campo-escondido { position: absolute !important; width: 1px !important; height: 1px !important; min-width: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; opacity: 0 !important; pointer-events: none !important; overflow: hidden !important; clip-path: inset(50%) !important; }
 .barrita { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-width: 0; min-height: 40px; padding: 0 10px 0 12px; border: 1.5px solid var(--borde); border-radius: 10px; background: var(--sup); color: var(--texto); font: inherit; font-size: 15px; font-weight: 500; text-align: left; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
-.barrita .b-tx { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; } .barrita .b-tx.vacio { color: var(--texto2); }
+.barrita .b-tx { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; } .barrita .b-tx.b-vacio { color: var(--texto2); }
 .barrita .b-ic { width: 18px; height: 18px; flex: none; color: var(--texto2); transition: transform .18s, color .18s; }
 .barrita[aria-expanded=true], .barrita:focus-visible { outline: 0; border-color: var(--azul); box-shadow: 0 0 0 3px var(--azul-suave); }
 .barrita[aria-expanded=true] .b-ic { color: var(--azul); } .barrita:not(.b-fecha)[aria-expanded=true] .b-ic { transform: rotate(180deg); }
@@ -1439,6 +1439,32 @@ dialog.cal-sv { width: min(380px, calc(100vw - 32px)); text-align: center; }
   .modo-compartido .marco::after { display: none; }
 }
 @media (min-width: 1200px) { .marco:has(#lateral:not(:empty))::after { left: var(--linea-x, calc(75% + min(var(--feed), 100% - 96px) / 4 - 12px - var(--lado) / 2 - 1.5px)); } }
+.hor-sec .hor-res { margin: 2px 0 10px; font-size: 13px; line-height: 1.35; overflow: hidden; }
+.hor-sec .hor-seg { margin-bottom: 10px; }
+.hor-sec .hor-seg button, .hor-sec .hor-hoy button { min-height: 34px; padding: 0 6px; font-size: 13px; line-height: 1.1; white-space: nowrap; overflow: hidden; border-radius: 9px; }
+.hor-sec .hor-dias { display: flex; justify-content: space-between; align-items: center; gap: 4px; margin: 0; padding: 2px 0 10px; }
+.hor-sec .hor-dias button { flex: 0 0 auto; display: grid; place-items: center; width: clamp(30px, 8.6vw, 34px); height: clamp(30px, 8.6vw, 34px); padding: 0; line-height: 1; font-size: 12.5px; font-weight: 700; text-align: center; border-radius: 50%; }
+.hor-sec #horDet { border-bottom: 1px solid #e8ecf1; padding-bottom: 4px; }
+.hor-sec #horDet > .hor-fr[data-fr="m"] { border-top: 1px solid #e8ecf1; padding-top: 8px; }
+.hor-sec .hor-fr { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; margin: 0 0 6px; min-height: 36px; font-size: 13.5px; }
+.hor-sec .hor-fr > label:first-child { margin-right: auto; min-width: 0; font-weight: 600; }
+.hor-sec .hor-fr > span { color: var(--texto2); font-size: 13px; }
+.hor-sec .hor-fr .barrita { flex: 0 0 auto; width: 86px; min-height: 34px; padding: 0 6px 0 10px; border-width: 1px; border-radius: 8px; font-size: 14px; }
+.hor-sec .hor-op { margin: 8px 0 6px; min-height: 28px; }
+.hor-sec .hor-vac { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 8px; margin: 0 0 6px 25px; font-size: 13.5px; }
+.hor-sec .hor-vac > span { font-weight: 600; color: var(--texto); }
+.hor-sec .hor-vac .barrita { width: 150px; min-height: 34px; padding: 0 8px 0 10px; border-width: 1px; border-radius: 8px; font-size: 14px; }
+.hor-sec .hor-hoy-t { margin: 12px 0 6px; font-size: 13px; }
+.hor-sec .hor-hoy { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, .95fr); gap: 6px; }
+@media (min-width: 641px) { .hor-sec #horDet, .hor-sec .hor-vac, .hor-sec .hor-pie { max-width: 470px; } .hor-sec .hor-vac { max-width: 445px; } }
+@media (max-width: 380px) { .hor-sec .hor-fr .barrita { width: 80px; font-size: 13.5px; padding: 0 4px 0 8px; gap: 3px; } .hor-sec .hor-fr .barrita .b-ic { width: 14px; height: 14px; } .hor-sec .hor-vac .barrita { width: 140px; } .hor-sec .hor-hoy { gap: 4px; } }
+@media (max-width: 340px) { .hor-sec .hor-fr { gap: 4px; } .hor-sec .hor-fr .barrita { width: 74px; } .hor-sec .hor-vac { margin-left: 0; } }
+.tira { border: 1px solid transparent; border-radius: 8px; background: linear-gradient(var(--sup), var(--sup)) padding-box, linear-gradient(90deg, #0066ff, #22a34a) border-box; box-shadow: 0 10px 26px rgb(15 23 42 / .12); padding: 4px; }
+.tira::before { display: none; }
+.tira-l button { border-radius: 6px; }
+.tira-l, .tira-cal { scrollbar-width: thin; scrollbar-color: #dfe6ee transparent; }
+.tira-l::-webkit-scrollbar, .tira-cal::-webkit-scrollbar { width: 4px; } .tira-l::-webkit-scrollbar-track, .tira-cal::-webkit-scrollbar-track { background: transparent; }
+.tira-l::-webkit-scrollbar-thumb, .tira-cal::-webkit-scrollbar-thumb { background: #dfe6ee; border-radius: 4px; }
 </style>
 <link rel="icon" type="image/png" href="/wayshop.png">
 <link rel="apple-touch-icon" href="/wayshop.png">
@@ -2821,15 +2847,19 @@ if (window.RED_PAGINA === 'red') {
         <label class="hor-op" id="horSabL"><input type="checkbox" id="horSab" ${sab ? 'checked' : ''}>Horario distinto los sábados</label>
         <div class="hor-fr" id="horSabFr" ${sab ? '' : 'hidden'}><label>Sábado</label>${selHora(sab ? sab.d : '09:00', 'data-d', 'Sábado: desde')}<span>a</span>${selHora(sab ? sab.h : '13:00', 'data-h', 'Sábado: hasta')}</div></div>
       <label class="hor-op"><input type="checkbox" id="horVac" ${vac ? 'checked' : ''}>Cerrado por vacaciones</label>
-      <div class="hor-vac" id="horVacF" ${vac ? '' : 'hidden'}><span>Desde</span><input type="date" id="horVd" value="${vac ? vac.desde : r.hoy}" min="${r.hoy}" aria-label="Vacaciones desde"><span>hasta</span><input type="date" id="horVh" value="${vac ? vac.hasta : ''}" min="${r.hoy}" aria-label="Vacaciones hasta"></div>
+      <div class="hor-vac" id="horVacF" ${vac ? '' : 'hidden'}><span>Desde</span><input type="date" id="horVd" value="${vac ? vac.desde : r.hoy}" min="${r.hoy}" aria-label="Vacaciones desde"><span>Hasta</span><input type="date" id="horVh" value="${vac ? vac.hasta : ''}" min="${r.hoy}" aria-label="Vacaciones hasta"></div>
       <span class="hor-hoy-t">Hoy</span><div class="hor-hoy" role="group" aria-label="Abrir o cerrar hoy"><button type="button" data-hoy="">Según horario</button><button type="button" data-hoy="abierto">Abrir todo el día</button><button type="button" data-hoy="cerrado">Cerrar hoy</button></div>
       <div class="error" role="alert" hidden></div><div class="hor-pie"><button class="btn verde chico" type="button" id="horGuardar">Guardar</button></div>`;
     const pintarEstado = (abierto, texto, configurado) => {
       $('#horEst', caja).className = 'hor-est' + (abierto ? '' : ' cerrado'); $('#horEst', caja).innerHTML = `<i class="en-linea" aria-hidden="true"></i>${abierto ? 'Abierto ahora' : 'Cerrado ahora'}`;
       const res = $('#horRes', caja); res.classList.toggle('falta', !configurado);
-      res.textContent = configurado ? `Tus clientes te ven disponible ${texto}.` : 'Todavía no la configuraste: por ahora te ven siempre abierto.';
+      res.dataset.largo = configurado ? `Tus clientes te ven disponible ${texto}.` : 'Todavía no la configuraste: por ahora te ven siempre abierto.';
+      res.dataset.corto = configurado ? `Disponible ${horarioCorto(texto)}.` : 'Sin configurar: te ven siempre abierto.';
+      renglonHorario(res);
     };
     pintarEstado(r.abierto, r.texto, conf);
+    const ajustarHor = () => { if (!caja.isConnected) return; renglonHorario($('#horRes', caja)); for (const g of ['.hor-hoy button', '.hor-seg button']) { const bs = $$(g, caja); unRenglon(bs, 13, 10); const m = Math.min(...bs.map(x => parseFloat(x.style.fontSize) || 13)); bs.forEach(x => { x.style.fontSize = m + 'px'; }); } };
+    if (window.ResizeObserver) new ResizeObserver(() => requestAnimationFrame(ajustarHor)).observe(caja);
     const pintar = () => {
       $$('[data-modo]', caja).forEach(b => b.setAttribute('aria-pressed', (b.dataset.modo === 'siempre') === est.siempre));
       $('#horDet', caja).hidden = est.siempre;
@@ -2860,6 +2890,20 @@ if (window.RED_PAGINA === 'red') {
       } catch (y) { mal(y.message); }
       b.disabled = false; b.textContent = 'Guardar';
     };
+  }
+  const horarioCorto = t => String(t || '').replace(/\blunes\b/g, 'lun').replace(/\bmartes\b/g, 'mar').replace(/\bmiércoles\b/g, 'mié').replace(/\bjueves\b/g, 'jue').replace(/\bviernes\b/g, 'vie').replace(/\blos sábados\b/g, 'sáb').replace(/\bsábados?\b/g, 'sáb').replace(/\blos domingos\b/g, 'dom').replace(/\bdomingos?\b/g, 'dom');
+  function renglonHorario(res) {
+    if (!res || !res.dataset.largo) return;
+    res.textContent = res.dataset.largo; unRenglon([res], 13, 10);
+    if (res.style.whiteSpace === 'normal') { res.textContent = res.dataset.corto; unRenglon([res], 13, 9.5); }
+  }
+  function unRenglon(els, max, min) {
+    for (const el of els) {
+      if (!el || !el.isConnected || !el.offsetWidth) continue;
+      el.style.whiteSpace = 'nowrap'; let fs = max; el.style.fontSize = fs + 'px';
+      while (el.scrollWidth > el.clientWidth + 0.5 && fs > min) { fs = Math.round((fs - 0.25) * 100) / 100; el.style.fontSize = fs + 'px'; }
+      if (el.scrollWidth > el.clientWidth + 0.5) el.style.whiteSpace = 'normal';
+    }
   }
   function modalCerrado(e) {
     const dentro = /está disponible/.test(e.message);
@@ -3288,7 +3332,7 @@ if (window.RED_PAGINA === 'red') {
     el.style.minWidth = r.width / z + 'px';
     const lim0 = dlg ? Math.min(innerHeight, base.top + base.height) - Math.max(0, base.top) : innerHeight;
     const tl = el.querySelector('.tira-l');
-    if (tl) tl.style.maxHeight = Math.max(108, Math.min(216, (lim0 - 24) / z - 8)) + 'px';
+    if (tl) tl.style.maxHeight = ((lim0 - 24) / z - 8 >= 188 ? 188 : 112) + 'px';
     else if (el.offsetHeight * z > lim0 - 16) { el.style.maxHeight = (lim0 - 16) / z + 'px'; el.style.overflowY = 'auto'; }
     const alto = el.offsetHeight * z, ancho = el.offsetWidth * z;
     const lim = dlg ? { t: Math.max(0, base.top), b: Math.min(innerHeight, base.top + base.height), l: Math.max(0, base.left), r: Math.min(innerWidth, base.left + base.width) } : { t: 0, b: innerHeight, l: 0, r: innerWidth };
@@ -3367,7 +3411,7 @@ if (window.RED_PAGINA === 'red') {
     if (lab) btn.setAttribute('aria-label', lab);
     const pintar = () => {
       const t = fecha ? fechaCorta(c.value) : (c.options[c.selectedIndex] || {}).textContent || '';
-      btn.innerHTML = `<span class="b-tx${t ? '' : ' vacio'}">${esc(t || (fecha ? 'Elegir fecha' : 'Elegir'))}</span>${fecha ? ICONO_CAL : ICONO_FLECHA}`;
+      btn.innerHTML = `<span class="b-tx${t ? '' : ' b-vacio'}">${esc(t || (fecha ? 'Elegir fecha' : 'Elegir'))}</span>${fecha ? ICONO_CAL : ICONO_FLECHA}`;
       btn.disabled = c.disabled;
     };
     for (const [obj, props] of [[fecha ? HTMLInputElement.prototype : HTMLSelectElement.prototype, fecha ? ['value', 'disabled'] : ['value', 'disabled', 'selectedIndex']]]) {
