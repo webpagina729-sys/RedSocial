@@ -2519,7 +2519,7 @@ function crearApp(deps) {
     const origen = req.headers.get('Origin');
     const permitidos = String(env.ORIGENES || '').split(',').map(x => x.trim()).filter(Boolean).concat(ORIGENES_REVENDEWAYS, url.origin);
     const cab = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin' };
-    if (origen && permitidos.includes(origen)) Object.assign(cab, { 'Access-Control-Allow-Origin': origen, 'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Ubicacion, X-Panel-Admin-Key', 'Access-Control-Max-Age': '600' });
+    if (origen && permitidos.includes(origen)) Object.assign(cab, { 'Access-Control-Allow-Origin': origen, 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Ubicacion, X-Panel-Admin-Key', 'Access-Control-Max-Age': '600' });
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cab });
     const json = (d, status = 200) => new Response(JSON.stringify(d), { status, headers: cab });
     try {
