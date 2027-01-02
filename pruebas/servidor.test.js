@@ -19,7 +19,7 @@ function armar(cambios = {}, dep = {}) {
     const texto = await r.text();
     return { s: r.status, h: r.headers, texto, ...(texto ? JSON.parse(texto) : {}) };
   };
-  return { bd, api, deps, app };
+  return { bd, api, deps, app, recordar: () => app.recordarTurnos() };
 }
 const alta = { nombre: 'Ana', apellido: 'Gómez', whatsapp: '0291 15 499-1124', direccion: 'Calle 1 100', direccionAlternativa: 'Portón gris', provincia: 'Buenos Aires', ciudad: 'bahia blanca', codigoPostal: '8000', aceptoTerminos: true, aceptoPrivacidad: true, mayorDeEdad: true };
 const conCliente = async (x, uid = 'cli_ana') => { const r = await x.api('POST', '/cuenta', { uid, body: alta }); assert.equal(r.s, 200, r.error); return r; };
@@ -1443,7 +1443,7 @@ test('Avisos en el celular: el prestador recibe un aviso al ser contratado (y na
   await x.api('DELETE', '/push', { uid: 'cli_ana', body: { endpoint: 'https://fcm.googleapis.com/fcm/send/a1' } });
   assert.equal((await x.bd.consultar('pushRed', { donde: { uid: 'cli_ana' } })).length, 0);
 });
-test('Servicios: Nueva contratación → Confirmado → Trabajo terminado; el cliente "Se realizó" y suma al posicionamiento', async () => {
+test('Servicios: Nueva contratación → Confirmado; el cliente confirma "Trabajo terminado" y suma al posicionamiento', async () => {
   const x = armar(); await conCliente(x); await conCliente(x, 'cli_dos');
   await x.api('PATCH', '/cuenta', { uid: 'cli_ana', body: { rol: 'vendedor' } });
   const p = await ofrecer(x, 'cli_ana', { duracion: 'largo' }), pid = p.propios[0].pid;
@@ -1453,9 +1453,9 @@ test('Servicios: Nueva contratación → Confirmado → Trabajo terminado; el cl
   assert.equal((await x.api('POST', `/panel/pedidos/${id}/estado`, { uid: 'cli_ana', body: { estado: 'confirmado' } })).estado, 'confirmado');
   const av = (await x.api('GET', '/notificaciones', { uid: 'cli_dos' }));
   assert.ok(JSON.stringify(av).includes('compra_confirmada'));
-  assert.equal((await x.api('POST', `/panel/pedidos/${id}/estado`, { uid: 'cli_ana', body: { estado: 'terminado' } })).estado, 'terminado');
+  assert.equal((await x.api('POST', `/panel/pedidos/${id}/estado`, { uid: 'cli_ana', body: { estado: 'terminado' } })).s, 400);
   const mc = await x.api('GET', '/mis-compras', { uid: 'cli_dos' });
-  assert.equal(mc.compras[0].servicio, true); assert.equal(mc.compras[0].estado, 'terminado');
+  assert.equal(mc.compras[0].servicio, true); assert.equal(mc.compras[0].estado, 'confirmado');
   const antes = (await x.bd.leer('publicaciones/' + p.id)).interacciones || 0;
   assert.equal((await x.api('POST', `/compras/w_${id}/recibido`, { uid: 'cli_dos' })).estado, 'entregado');
   assert.equal(((await x.bd.leer('publicaciones/' + p.id)).interacciones || 0) - antes, 40);
@@ -1498,15 +1498,60 @@ test('Servicios: en Vendedores cerca tuyo cada servicio activo cuenta como 5 pro
   const v = (await x.api('GET', '/vendedores', { uid: 'cli_dos' })).vendedores.find(z => z.id === ana);
   assert.ok(v); assert.equal(v.productos, 5);
 });
-test('Servicios: la contratación pide "¿Se realizó?" recién con Trabajo terminado', async () => {
+test('Servicios: la contratación pide "¿Se realizó?" recién media hora después del turno aceptado', async () => {
   const x = armar(); await conCliente(x); await conCliente(x, 'cli_dos');
   const p = await ofrecer(x), pid = p.propios[0].pid;
   await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid, variante: 'Domiciliaria' }] } });
   const id = (await x.api('GET', '/panel/pedidos', { uid: 'cli_ana' })).pedidos[0].id;
   await x.bd.guardar('consultasRed/' + id, { creadoEn: Date.now() - 2 * 3600000 });
   assert.equal((await x.api('GET', '/mis-compras', { uid: 'cli_dos' })).porConfirmar.length, 0);
-  await x.api('POST', `/panel/pedidos/${id}/estado`, { uid: 'cli_ana', body: { estado: 'terminado' } });
+  await x.api('POST', `/panel/pedidos/${id}/estado`, { uid: 'cli_ana', body: { estado: 'confirmado' } });
+  assert.equal((await x.api('GET', '/mis-compras', { uid: 'cli_dos' })).porConfirmar.length, 0);
+  await x.bd.guardar('consultasRed/' + id, { turno: { t: Date.now() - 3600000, estado: 'aceptado' } });
   assert.deepEqual((await x.api('GET', '/mis-compras', { uid: 'cli_dos' })).porConfirmar, ['w_' + id]);
+});
+
+test('Servicios: presupuesto, turno dentro del horario, recordatorios y calificación con estrellas', async () => {
+  const enviados = [], x = armar({}, { enviarPush: async (sub, datos) => { enviados.push(datos); return 'ok'; } });
+  await conCliente(x); await conCliente(x, 'cli_dos');
+  const p = await ofrecer(x), pid = p.propios[0].pid;
+  await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid, variante: 'Domiciliaria' }] } });
+  const id = (await x.api('GET', '/panel/pedidos', { uid: 'cli_ana' })).pedidos[0].id;
+  await x.api('POST', '/push', { uid: 'cli_dos', body: { endpoint: 'https://fcm.googleapis.com/fcm/send/c2', keys: { p256dh: 'BAAA', auth: 'AAAA' } } });
+  assert.equal((await x.api('POST', `/panel/pedidos/${id}/presupuesto`, { uid: 'cli_ana', body: { monto: 50 } })).s, 400);
+  assert.equal((await x.api('POST', `/panel/pedidos/${id}/presupuesto`, { uid: 'cli_ana', body: { monto: 85000, nota: 'Incluye materiales' } })).s, 200);
+  assert.match(enviados.at(-1).titulo, /presupuesto/); assert.equal(enviados.at(-1).enlace, '/redsocial#/compras/contrataciones');
+  let c = (await x.api('GET', '/mis-compras', { uid: 'cli_dos' })).compras[0];
+  assert.deepEqual(c.presupuesto, { monto: 85000, nota: 'Incluye materiales', estado: 'enviado' });
+  assert.equal((await x.api('POST', `/compras/w_${id}/presupuesto`, { uid: 'cli_dos', body: { acepta: true } })).presupuesto.estado, 'aceptado');
+  assert.equal((await x.api('POST', `/compras/w_${id}/presupuesto`, { uid: 'cli_dos', body: { acepta: true } })).s, 409);
+  c = (await x.api('GET', '/mis-compras', { uid: 'cli_dos' })).compras[0];
+  assert.equal(c.total, 85000);
+  const manana = new Date(Date.now() - 3 * 3600e3 + 86400e3).toISOString().slice(0, 10);
+  assert.equal((await x.api('POST', `/panel/pedidos/${id}/turno`, { uid: 'cli_ana', body: { fecha: manana, hora: '10:00' } })).s, 409);
+  await x.api('POST', `/panel/pedidos/${id}/estado`, { uid: 'cli_ana', body: { estado: 'confirmado' } });
+  await x.api('PUT', '/horario', { uid: 'cli_ana', body: { dias: [0, 1, 2, 3, 4, 5, 6], franjas: [{ d: '09:00', h: '18:00' }] } });
+  assert.equal((await x.api('POST', `/panel/pedidos/${id}/turno`, { uid: 'cli_ana', body: { fecha: manana, hora: '20:00' } })).s, 400);
+  const tu = await x.api('POST', `/panel/pedidos/${id}/turno`, { uid: 'cli_ana', body: { fecha: manana, hora: '10:00' } });
+  assert.equal(tu.s, 200, tu.error); assert.match(tu.turno.cuando, /^el \S+ \d+\/\d+ a las 10:00$/);
+  assert.equal((await x.api('POST', `/compras/w_${id}/turno`, { uid: 'cli_dos', body: { acepta: true } })).turno.estado, 'aceptado');
+  assert.ok((await x.api('GET', '/notificaciones', { uid: 'cli_ana' })).notificaciones.some(n => n.accion === 'serv_turno_ok'));
+  const t = Date.now() + 20 * 3600e3;
+  await x.bd.guardar('consultasRed/' + id, { turno: { t, estado: 'aceptado' }, recordar: true });
+  await x.api('GET', '/notificaciones/cuantas', { uid: 'cli_dos' });
+  const cuenta = async (uid, acc) => (await x.api('GET', '/notificaciones', { uid })).notificaciones.filter(n => n.accion === acc).length;
+  assert.equal(await cuenta('cli_dos', 'compra_turno_manana'), 1); assert.equal(await cuenta('cli_ana', 'serv_turno_manana'), 1);
+  assert.match(enviados.at(-1).titulo, /Recordatorio/);
+  await x.bd.guardar('consultasRed/' + id, { turno: { t: Date.now() + 20 * 60e3, estado: 'aceptado' } });
+  await x.recordar();
+  assert.equal(await cuenta('cli_dos', 'compra_turno_30'), 1); assert.equal(await cuenta('cli_ana', 'serv_turno_30'), 1);
+  await x.recordar();
+  assert.equal(await cuenta('cli_dos', 'compra_turno_30'), 1); assert.equal(await cuenta('cli_dos', 'compra_turno_manana'), 1);
+  assert.equal((await x.bd.leer('consultasRed/' + id)).recordar, false);
+  assert.equal((await x.api('POST', `/compras/w_${id}/recibido`, { uid: 'cli_dos' })).estado, 'entregado');
+  const cal = await x.api('POST', `/perfil/${p.autor.id}/comentarios`, { uid: 'cli_dos', body: { estrellas: 5, texto: '' } });
+  assert.equal(cal.s, 200, cal.error);
+  assert.equal((await x.api('POST', `/perfil/${p.autor.id}/comentarios`, { uid: 'cli_dos', body: { texto: '' } })).s, 400);
 });
 
 test('Carrito: productos propios de varias publicaciones del mismo vendedor en un solo pedido', async () => {
@@ -1568,4 +1613,95 @@ test('Me gusta a una calificación: el aviso va marcado como calificación y con
   assert.equal((await x.api('POST', `/perfil/comentarios/${id}/megusta`, { uid: 'cli_dos' })).meGusta, true);
   const n = (await x.api('GET', '/notificaciones', { uid: 'cli_ana' })).notificaciones.find(z => z.accion === 'megusta_com');
   assert.equal(n.calif, true); assert.equal(n.vendedor, 'vdemolucia01'); assert.equal(n.pub, '');
+});
+
+test('Delivery: buscar y contratar desde el perfil, envío al comprar, Preparando avisa al delivery y Enviado lo aprueba; retiro con Listo para retirar', async () => {
+  const enviados = [], x = armar({}, { env: { DEMO: true, PANEL_ADMIN_KEY: 'clave-admin', CLAVE_DELIVERY: 'clave-compartida' }, enviarPush: async (sub, datos) => { enviados.push(datos); return 'ok'; } });
+  const llamadas = [], real = x.deps.delivery;
+  x.deps.delivery = async (c, b) => { llamadas.push([c, b]); return real(c, b); };
+  await conCliente(x); await conCliente(x, 'cli_dos');
+  const p = await venta(x), pid = p.propios[0].pid;
+  assert.equal((await x.api('GET', '/envio?vendedor=' + p.autor.id, { uid: 'cli_dos' })).precio, 0);
+  assert.equal((await x.api('GET', '/delivery/mio', { uid: 'cli_ana' })).vinculo, null);
+  const b = await x.api('POST', '/delivery/buscar', { uid: 'cli_ana', body: {} });
+  assert.equal(b.s, 200, b.error); assert.equal(b.deliverys.length, 3); assert.equal(b.deliverys[0].telefono, undefined);
+  assert.deepEqual(llamadas.at(-1)[1].horarios, ['siempre']);
+  const info = await x.api('GET', '/delivery/info/' + b.deliverys[0].id, { uid: 'cli_ana' });
+  assert.equal(info.delivery.entregas, 86); assert.equal(info.delivery.noLlegaron, 1); assert.ok(info.delivery.alta > 0); assert.equal(info.calificaciones.length, 2); assert.equal(info.delivery.telefono, undefined);
+  assert.equal((await x.api('POST', '/delivery/contratar', { uid: 'cli_ana', body: { deliveryId: b.deliverys[0].id, precioViaje: 100 } })).s, 400);
+  const c = await x.api('POST', '/delivery/contratar', { uid: 'cli_ana', body: { deliveryId: b.deliverys[0].id, precioViaje: 3500 } });
+  assert.equal(c.s, 200, c.error); assert.match(c.whatsapp, /^https:\/\/wa\.me\/5492914000001\?text=/);
+  const msg = decodeURIComponent(c.whatsapp.split('text=')[1]);
+  assert.ok(msg.startsWith('¡Hola Martín! 👋 Soy Ana Gómez, de Wayshop.') && msg.includes('$3.500 por viaje') && msg.includes('Código para aceptarla: 4821') && msg.includes('panel de Delivery Ways'), msg);
+  assert.ok([...msg].filter(ch => /\p{Extended_Pictographic}/u.test(ch)).length <= 2);
+  assert.equal((await x.api('GET', '/delivery/mio', { uid: 'cli_ana' })).vinculo.estado, 'pendiente');
+  assert.equal((await x.api('GET', '/envio?vendedor=' + p.autor.id, { uid: 'cli_dos' })).precio, 3500);
+  const sinClave = await x.app.atender(new Request('https://red.prueba/api/interno/delivery/vinculo', { method: 'POST', body: JSON.stringify({ negocioId: 'cli_ana', estado: 'terminado' }) }), () => {});
+  assert.equal(sinClave.status, 401);
+  const acepta = await x.app.atender(new Request('https://red.prueba/api/interno/delivery/vinculo', { method: 'POST', headers: { 'X-Clave-Delivery': 'clave-compartida' }, body: JSON.stringify({ negocioId: 'cli_ana', estado: 'activo', deliveryNombre: 'Martín Moto' }) }), () => {});
+  assert.equal(acepta.status, 200); assert.equal((await x.bd.leer('deliveryRed/cli_ana')).estado, 'activo');
+  const r = await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid, variante: 'M' }], entrega: 'domicilio', pago: 'al_recibir', envio: 1 } });
+  assert.equal(r.s, 200, r.error);
+  const m2 = decodeURIComponent(r.whatsapp.split('text=')[1]);
+  assert.ok(m2.includes('Entrega: a domicilio, en Calle 1 100. Envío $3.500, lo pago al recibir.') && m2.includes('coordinamos el pago y el envío'), m2);
+  const id = (await x.api('GET', '/panel/pedidos', { uid: 'cli_ana' })).pedidos[0].id;
+  assert.deepEqual((await x.bd.leer('consultasRed/' + id)).envio, 3500);
+  assert.equal((await x.api('POST', `/panel/pedidos/${id}/estado`, { uid: 'cli_ana', body: { estado: 'listo' } })).s, 400);
+  const pr = await x.api('POST', `/panel/pedidos/${id}/estado`, { uid: 'cli_ana', body: { estado: 'preparando' } });
+  assert.equal(pr.delivery, 'espera');
+  const ped = llamadas.find(l => l[0] === '/interno/pedido')[1];
+  assert.equal(ped.negocioId, 'cli_ana'); assert.equal(ped.origen, 'wayshop'); assert.equal(ped.externo, id); assert.equal(ped.cliente.direccion, 'Calle 1 100'); assert.equal(ped.items[0].nombre, 'Remera estampada (M)');
+  await x.api('POST', `/panel/pedidos/${id}/estado`, { uid: 'cli_ana', body: { estado: 'enviado' } });
+  assert.ok(llamadas.some(l => l[0] === '/interno/enviado' && l[1].externo === id));
+  assert.equal((await x.api('GET', '/mis-compras', { uid: 'cli_dos' })).compras[0].estado, 'enviado');
+  await x.api('POST', '/push', { uid: 'cli_dos', body: { endpoint: 'https://fcm.googleapis.com/fcm/send/d2', keys: { p256dh: 'BAAA', auth: 'AAAA' } } });
+  await x.app.atender(new Request('https://red.prueba/api/interno/delivery/estado', { method: 'POST', headers: { 'X-Clave-Delivery': 'clave-compartida' }, body: JSON.stringify({ origen: 'wayshop', externo: id, estado: 'entregado' }) }), () => {});
+  assert.equal((await x.bd.leer('consultasRed/' + id)).deliveryEstado, 'entregado'); assert.match(enviados.at(-1).titulo, /llegó/);
+  await x.api('POST', `/compras/w_${id}/recibido`, { uid: 'cli_dos' });
+  const n0 = llamadas.length;
+  const r2 = await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid, variante: 'L' }], entrega: 'retiro' } });
+  assert.ok(decodeURIComponent(r2.whatsapp.split('text=')[1]).includes('Entrega: lo retiro yo.'));
+  const id2 = (await x.api('GET', '/panel/pedidos', { uid: 'cli_ana' })).pedidos[0].id;
+  assert.equal((await x.api('POST', `/panel/pedidos/${id2}/estado`, { uid: 'cli_ana', body: { estado: 'preparando' } })).delivery, undefined);
+  assert.equal((await x.api('POST', `/panel/pedidos/${id2}/estado`, { uid: 'cli_ana', body: { estado: 'enviado' } })).s, 400);
+  assert.equal((await x.api('POST', `/panel/pedidos/${id2}/estado`, { uid: 'cli_ana', body: { estado: 'listo' } })).estado, 'listo');
+  assert.equal(llamadas.length, n0);
+  assert.ok((await x.api('GET', '/notificaciones', { uid: 'cli_dos' })).notificaciones.some(n => n.accion === 'compra_lista'));
+  assert.equal((await x.api('GET', '/mis-compras', { uid: 'cli_dos' })).compras[0].estado, 'listo');
+  await x.bd.guardar('usuarioswayshop/cli_dos', { direccion: '' });
+  await x.api('POST', `/compras/w_${id2}/recibido`, { uid: 'cli_dos' });
+  assert.equal((await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid, variante: 'M' }], entrega: 'domicilio' } })).s, 400);
+  assert.equal((await x.api('POST', '/delivery/quitar', { uid: 'cli_ana' })).ok, true);
+  assert.equal((await x.api('GET', '/envio?vendedor=' + p.autor.id, { uid: 'cli_dos' })).precio, 0);
+});
+
+test('Delivery en pedidos de Revende Ways: ya aprobado, Preparando → Enviado (domicilio) o Listo para retirar (retiro)', async () => {
+  const x = armar(), llamadas = [], real = x.deps.delivery;
+  x.deps.delivery = async (c, b) => { llamadas.push([c, b]); return real(c, b); };
+  await conCliente(x);
+  const b = await x.api('POST', '/delivery/buscar', { uid: 'ven_lucia', body: {} });
+  assert.equal(b.s, 200, b.error);
+  assert.equal((await x.api('POST', '/delivery/contratar', { uid: 'ven_lucia', body: { deliveryId: b.deliverys[1].id, precioViaje: 2500 } })).s, 200);
+  const c = await x.api('POST', '/comprar', { uid: 'cli_ana', body: compra() });
+  assert.equal(c.s, 200, c.error);
+  assert.equal((await x.api('POST', `/panel/pedidos-rw/${c.pedido}/preparando`, { uid: 'ven_lucia' })).s, 409);
+  await aprobar(x, c.pedido);
+  assert.equal((await x.api('POST', `/panel/pedidos-rw/${c.pedido}/listo`, { uid: 'ven_lucia' })).s, 400);
+  const pr = await x.api('POST', `/panel/pedidos-rw/${c.pedido}/preparando`, { uid: 'ven_lucia' });
+  assert.equal(pr.paso, 'preparando'); assert.equal(pr.delivery, 'espera');
+  assert.equal(llamadas.find(l => l[0] === '/interno/pedido')[1].origen, 'rw');
+  const v = (await x.api('GET', '/panel/pedidos', { uid: 'ven_lucia' })).pedidos.find(y => y.id === 'r_' + c.pedido);
+  assert.equal(v.estado, 'aprobado'); assert.equal(v.paso, 'preparando'); assert.equal(v.entrega, 'domicilio');
+  assert.equal((await x.api('POST', `/panel/pedidos-rw/${c.pedido}/enviado`, { uid: 'ven_lucia' })).paso, 'enviado');
+  assert.ok(llamadas.some(l => l[0] === '/interno/enviado' && l[1].origen === 'rw'));
+  const compras = (await x.api('GET', '/mis-compras', { uid: 'cli_ana' })).compras;
+  assert.equal(compras.find(y => y.id === 'r_' + c.pedido).estado, 'enviado');
+  assert.ok((await x.api('GET', '/notificaciones', { uid: 'cli_ana' })).notificaciones.some(n => n.accion === 'compra_enviada'));
+  assert.equal((await x.api('POST', `/compras/r_${c.pedido}/no-llego`, { uid: 'cli_ana' })).estado, 'no_llego');
+  assert.ok(llamadas.some(l => l[0] === '/interno/no-llego' && l[1].externo === c.pedido));
+  const n0 = llamadas.length, c2 = await x.api('POST', '/comprar', { uid: 'cli_ana', body: compra({ entrega: 'retiro' }) });
+  assert.equal(c2.s, 200, c2.error); await aprobar(x, c2.pedido);
+  assert.equal((await x.api('POST', `/panel/pedidos-rw/${c2.pedido}/enviado`, { uid: 'ven_lucia' })).s, 400);
+  assert.equal((await x.api('POST', `/panel/pedidos-rw/${c2.pedido}/listo`, { uid: 'ven_lucia' })).paso, 'listo');
+  assert.equal(llamadas.length, n0);
 });
