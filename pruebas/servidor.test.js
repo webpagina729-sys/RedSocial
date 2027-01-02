@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import worker from '../src/redsocial_worker.js';
 import { base, dependenciasDemo, catalogo } from '../src/demo_datos.js';
 const { crearApp, bdMemoria, whatsappAR, parecidas, categoriaDePalabra } = worker._interno;
@@ -1704,4 +1705,15 @@ test('Delivery en pedidos de Revende Ways: ya aprobado, Preparando → Enviado (
   assert.equal((await x.api('POST', `/panel/pedidos-rw/${c2.pedido}/enviado`, { uid: 'ven_lucia' })).s, 400);
   assert.equal((await x.api('POST', `/panel/pedidos-rw/${c2.pedido}/listo`, { uid: 'ven_lucia' })).paso, 'listo');
   assert.equal(llamadas.length, n0);
+});
+
+test('CORS: la página en wayshop.revendeways.shop puede usar todos los métodos que llama (PUT del horario incluido)', async () => {
+  const x = armar();
+  const html = fs.readFileSync(new URL('../publico/redsocial.html', import.meta.url), 'utf8');
+  const usados = [...new Set([...html.matchAll(/api\('([A-Z]+)'/g)].map(m => m[1]))];
+  assert.ok(usados.includes('PUT'));
+  const r = await x.app.atender(new Request('https://red.prueba/api/horario', { method: 'OPTIONS', headers: { Origin: 'https://wayshop.revendeways.shop', 'Access-Control-Request-Method': 'PUT' } }), () => {});
+  assert.equal(r.status, 204);
+  const permitidos = r.headers.get('Access-Control-Allow-Methods').split(',').map(s => s.trim());
+  for (const m of usados) assert.ok(permitidos.includes(m), 'falta ' + m);
 });
