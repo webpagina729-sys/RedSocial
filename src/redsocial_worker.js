@@ -109,6 +109,40 @@ function azar(n = 10) {
 }
 const idReciente = (ms = Date.now()) => String(9999999999999 - ms).padStart(13, '0') + azar(6);
 
+const DIAS_SEM = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+const horaAR = (t = Date.now()) => new Date(t - 3 * 3600e3);
+const diaAR = (t = Date.now()) => horaAR(t).toISOString().slice(0, 10);
+const finDelDiaAR = (t = Date.now()) => { const d = horaAR(t); d.setUTCHours(23, 59, 59, 999); return d.getTime() + 3 * 3600e3; };
+const minutos = x => { const [h, m] = String(x).split(':').map(Number); return h * 60 + m; };
+function abiertoAhora(h, t = Date.now()) {
+  if (!h || h.pendiente) return true;
+  if (h.manual && num(h.manual.hasta) > t) return h.manual.estado === 'abierto';
+  const f = diaAR(t);
+  if (h.vacaciones && h.vacaciones.desde <= f && f <= h.vacaciones.hasta) return false;
+  if (h.siempre) return true;
+  const a = horaAR(t), dia = a.getUTCDay(), m = a.getUTCHours() * 60 + a.getUTCMinutes();
+  if (!(h.dias || []).includes(dia)) return false;
+  const fr = dia === 6 && h.sabado && h.sabado.length ? h.sabado : h.franjas || [];
+  return fr.some(x => { const d = minutos(x.d), hh = minutos(x.h) || 1440; return hh > d ? m >= d && m < hh : m >= d || m < hh; });
+}
+const horaTexto = x => { const [h, m] = String(x).split(':'); return Number(h) + (m && m !== '00' ? ':' + m : ''); };
+const franjasTexto = fr => fr.map(x => `de ${horaTexto(x.d)} a ${horaTexto(x.h)}`).join(' y ');
+function diasTexto(dias) {
+  const o = [1, 2, 3, 4, 5, 6, 0].filter(d => dias.includes(d));
+  if (o.length === 7) return 'todos los días';
+  const pos = o.map(d => (d + 6) % 7), seguidos = o.length > 2 && pos.every((p, i) => !i || p === pos[i - 1] + 1);
+  if (seguidos) return `de ${DIAS_SEM[o[0]]} a ${DIAS_SEM[o[o.length - 1]]}`;
+  const n = o.map(d => (d === 0 || d === 6 ? DIAS_SEM[d] + 's' : DIAS_SEM[d]));
+  return 'los ' + (n.length > 1 ? n.slice(0, -1).join(', ') + ' y ' + n[n.length - 1] : n[0]);
+}
+function textoHorario(h) {
+  if (!h || h.pendiente || h.siempre) return 'todos los días, a toda hora';
+  const dias = h.dias || [], sab = dias.includes(6) && h.sabado && h.sabado.length;
+  const base = sab ? dias.filter(d => d !== 6) : dias, partes = [];
+  if (base.length) partes.push(`${diasTexto(base)} ${franjasTexto(h.franjas || [])}`);
+  if (sab) partes.push(`los sábados ${franjasTexto(h.sabado)}`);
+  return partes.join('; ');
+}
 function tokens(texto) {
   return [...new Set(clave(texto).split(' ').filter(t => t.length > 2 && !VACIAS.has(t) && !/^\d{1,2}$/.test(t)))].slice(0, 40);
 }
@@ -123,6 +157,14 @@ function distanciaTexto(a, b, tope) {
     prev = fila;
   }
   return prev[b.length];
+}
+const esPlural = (a, b) => a === b + 's' || a === b + 'es' || (b.endsWith('z') && a === b.slice(0, -1) + 'ces');
+const mismaPalabra = (q, w) => q === w || esPlural(q, w) || esPlural(w, q);
+const puntoPalabra = (q, palabras, parcial) => palabras.some(w => mismaPalabra(q, w)) ? 2 : parcial && q.length >= 2 && palabras.some(w => w.startsWith(q)) ? 1 : 0;
+function coincidenTodas(ts, palabras, parcial) {
+  let pts = 0;
+  for (let i = 0; i < ts.length; i++) { const x = puntoPalabra(ts[i], palabras, parcial && i === ts.length - 1); if (!x) return 0; pts += x; }
+  return pts;
 }
 function parecidas(a, b) {
   if (a === b) return 1;
@@ -774,6 +816,12 @@ function crearApp(deps) {
     await Promise.all(l.filter(d => d.datos.de === dePerfil && acciones.includes(d.datos.accion) && !d.datos.anulada && coincide(d.datos))
       .map(d => bd.guardar('notificacionesRed/' + d.id, { anulada: true, leida: true })));
   }
+  const DESHECHOS = ['dejo_seguir', 'quito_megusta', 'borro_comentario', 'borro_calif'];
+  async function avisarDeshecho(paraUid, dePerfil, accion, extra, clave) {
+    if (!paraUid || !dePerfil) return;
+    await avisar(paraUid, dePerfil, accion, extra, clave);
+  }
+  const rehecho = (paraUid, dePerfil, accion, clave) => anularAvisos(paraUid, dePerfil, [accion], () => true, accion + '_' + clave);
   const mandarPush = deps.enviarPush || ((sub, datos) => enviarPush(env, sub, datos));
   const idPush = async endpoint => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(endpoint)))].map(b => b.toString(16).padStart(2, '0')).join('');
   async function empujar(uid, datos) {
@@ -1025,25 +1073,23 @@ function crearApp(deps) {
   });
   const puntosActividad = (act, uid) => Math.min(3, (act.n.get(uid) || 0) / 5);
   const activoSemana = (act, uid) => act.registrados.has(uid) && (act.n.get(uid) || 0) > 0;
-  async function productosPublicados(texto, desde, v, fondo) {
+  async function productosPublicados(texto, desde, v, fondo, parcial = false) {
     const ts = tokens(texto), POR_TANDA = 20;
+    const ultimaEscribiendo = parcial && ts.length && clave(texto).split(' ').pop() === ts[ts.length - 1];
     if (!ts.length) return { productos: [], siguiente: null };
     const [ctx, indice, pubs, act] = await Promise.all([contexto(), indiceTiendas(fondo), recientes(), actividadSemana()]);
     const oferta = {}, publicado = {}, miCiudad = v.lugar && v.lugar.ciudadClave;
     const sumar = (uid, ciudad, t) => { if (!activoSemana(act, uid)) return; for (const cat of catsDeTienda(t)) { const l = listaDeCat(cat), m = oferta[l] = oferta[l] || new Map(); if (!m.has(uid)) m.set(uid, { uid, t, cat, cerca: !!miCiudad && ciudad === miCiudad }); } };
     for (const p of pubs) if (p.autorTipo === 'vendedor') { sumar(p.uid, p.ciudadClave, p.tienda); for (const x of p.productos || []) (publicado[listaDeCat(x.cat) + ':' + x.id] = publicado[listaDeCat(x.cat) + ':' + x.id] || new Set()).add(p.uid); }
     for (const [uid, ciudad, tiendas] of indice) for (const t of tiendas) sumar(uid, ciudad, t);
-    const pals = new Map(), parecido = (t, w) => { const k = t + ' ' + w; if (!pals.has(k)) pals.set(k, w.length > 2 && t.length > 2 && (w.startsWith(t) || (t.length > 3 && w.includes(t))) ? 0.9 : parecidas(t, w)); return pals.get(k); };
     const cats = ts.map(categoriaDePalabra), todos = [];
     for (const l of Object.keys(oferta)) for (const prod of (ctx.cats[l] || new Map()).values()) {
       if (prod.eliminado) continue;
       prod.pal = prod.pal || tokens(prod.nombre);
-      let pts = 0, si = 0;
-      ts.forEach((t, i) => { const x = Math.max(0, ...prod.pal.map(w => parecido(t, w))), c = cats[i] && listaDeCat(cats[i]) === l ? 0.5 : 0; if (x || c) si++; pts += 3 * x + c; });
-      if (si) todos.push({ l, prod, pts, completo: si === ts.length });
+      const x = coincidenTodas(ts, prod.pal, ultimaEscribiendo);
+      if (x) todos.push({ l, prod, pts: 3 * x + cats.filter(c => c && listaDeCat(c) === l).length * 0.5 });
     }
-    const hayCompletos = todos.some(x => x.completo);
-    const prods = todos.filter(x => !hayCompletos || x.completo).sort((a, b) => b.pts - a.pts || a.prod.id - b.prod.id);
+    const prods = todos.sort((a, b) => b.pts - a.pts || a.prod.id - b.prod.id);
     const opciones = prods.map(({ l, prod }) => { const pu = publicado[l + ':' + prod.id] || new Set(), o = [...oferta[l].values()], n = o.length;
       return o.map((x, i) => [(pu.has(x.uid) ? 4 : 0) + (x.cerca ? 2 : 0) + puntosActividad(act, x.uid), (i + Number(prod.id)) % n, x]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, 3).map(z => ({ ...z[2], prod })); });
     const fila = []; for (let k = 0; k < 3; k++) for (const o of opciones) if (o[k]) fila.push(o[k]);
@@ -1065,18 +1111,19 @@ function crearApp(deps) {
     }
     return { productos, siguiente: ini + POR_TANDA < fila.length ? ini + POR_TANDA : null };
   }
-  ruta('GET', '/buscar/productos', async ({ req, q, fondo }) => productosPublicados(limpio(q.get('q'), 80), q.get('desde'), await miembro(req), fondo));
+  ruta('GET', '/buscar/productos', async ({ req, q, fondo }) => productosPublicados(limpio(q.get('q'), 80), q.get('desde'), await miembro(req), fondo, q.get('parcial') === '1'));
   ruta('GET', '/buscar', async ({ req, q, fondo }) => {
     const texto = limpio(q.get('q'), 80), ts = tokens(texto), n = clave(texto);
     if (n.length < 2) return { productos: [], siguienteProductos: null, sociedades: [], publicaciones: [], vendedores: [], siguiente: null };
-    const v = await miembro(req), primera = !num(q.get('desde'));
+    const v = await miembro(req), primera = !num(q.get('desde')), parcial = q.get('parcial') === '1';
     const cats = new Set(ts.map(categoriaDePalabra).filter(Boolean));
     const soloNum = texto.replace(/[$.\s]/g, ''), precioBuscado = /^\d{3,9}$/.test(soloNum) ? num(soloNum) : 0;
+    const tp = ts.filter(t => !/^\d+$/.test(t)), ultimaEscribiendo = parcial && tp.length && n.split(' ').pop() === tp[tp.length - 1];
     const act = await actividadSemana(), deVenta = p => p.tipo !== 'cliente' && p.tipo !== 'experiencia';
     const l = !ts.length && !precioBuscado ? [] : (await recientes()).filter(p => !deVenta(p) || (act.n.get(p.uid || p.autorId) || 0) > 0).map(p => {
       const palabras = tokens([p.titulo, p.texto, ...(p.productos || []).map(x => x.nombre), ...(p.propios || []).flatMap(x => [x.nombre, ...(x.caracteristicas || [])]), p.combo && p.combo.nombre, p.promocion && p.promocion.nombre].join(' '));
       let pts = 0;
-      for (const t of ts) pts += 3 * Math.max(0, ...palabras.map(x => parecidas(t, x)));
+      if (tp.length) { const x = coincidenTodas(tp, palabras, ultimaEscribiendo); if (!x) return { p, pts: 0 }; pts += 3 * x; }
       if (precioBuscado) { const ps = [...(p.productos || []), ...(p.propios || [])].map(x => num(x.precio)).concat(p.combo ? [num(p.combo.precio)] : []).filter(Boolean); if (ps.some(x => Math.abs(x - precioBuscado) <= precioBuscado * 0.1)) pts += 4; }
       if ((p.productos || []).some(x => cats.has(x.cat) || (x.cat === 'belleza_perfume' && cats.has('perfumes')))) pts += 2;
       if (pts > 0 && deVenta(p)) pts += puntosActividad(act, p.uid || p.autorId);
@@ -1085,7 +1132,7 @@ function crearApp(deps) {
     if (v.s && q.get('vivo') !== '1') fondo(anotarInteres(v.s.uid, { texto, peso: 2 }));
     const r = await pagina(l, q.get('desde'), v.lugar, v.bloqueados);
     if (!primera) return r;
-    const [prod, socs, activos] = await Promise.all([productosPublicados(texto, 0, v, fondo), todasLasSociedades(1), vendedoresActivos()]);
+    const [prod, socs, activos] = await Promise.all([productosPublicados(texto, 0, v, fondo, parcial), todasLasSociedades(1), vendedoresActivos()]);
     const palabras = n.split(' ');
     const vend = activos.filter(p => { const c = clave(p.nombre + ' ' + p.apellido); return c.includes(n) || palabras.every(w => c.split(' ').some(x => x.startsWith(w) || parecidas(w, x) >= 0.7)); });
     const fs = filtrarSociedades(socs, texto);
@@ -1147,6 +1194,103 @@ function crearApp(deps) {
     const dias = d.ultima ? (Date.now() - d.ultima) / 86400000 : Infinity;
     return 30 * Math.log2(1 + d.productos) + (dias <= 3 ? 25 : dias <= 7 ? 15 : dias <= 30 ? 8 : 0) + 4 * Math.log2(1 + d.inter) + 10 * Math.log2(1 + d.entregados) - Math.min(30, 6 * d.fallas);
   };
+  const horarios = () => memo.usar('horarios', 5 * MIN, async () => new Map((await bd.consultar('horariosRed', { limite: 3000 })).map(d => [d.id, d.datos])));
+  const horarioDe = async uid => (await horarios()).get(uid) || null;
+  const esVentaPub = p => p.tipo !== 'cliente' && p.tipo !== 'experiencia';
+  const rubrosDePubs = pubs => { const r = new Set(); for (const p of pubs) { if (p.tienda) r.add(listaDeCat(p.tienda)); for (const y of p.productos || []) if (y.cat) r.add(listaDeCat(y.cat)); for (const y of p.propios || []) { if (y.servicio && y.servicio.categoria) r.add('serv:' + clave(y.servicio.categoria)); for (const t of tokens(y.nombre)) { const c = categoriaDePalabra(t); if (c) r.add(listaDeCat(c)); } } } return r; };
+  const inicioSemanaAR = (t = Date.now()) => { const a = horaAR(t), dia = (a.getUTCDay() + 6) % 7; a.setUTCHours(0, 0, 0, 0); return a.getTime() + 3 * 3600e3 - dia * 86400e3; };
+  const rankingSemana = () => memo.usar('rankingSemana', 30 * MIN, async () => {
+    const ini = inicioSemanaAR(), antes = ini - 7 * 86400e3, esta = new Map(), pasada = new Map();
+    const PESO = { pedido: 3, consulta: 3, consulta_match: 0, megusta_pub: 1, comentario: 1, compartio_pub: 2, seguir: 1, megusta_perfil: 1, megusta_catalogo: 1, megusta_tienda: 1, megusta_foto: 1, comentario_perfil: 2 };
+    for (const d of await bd.consultar('notificacionesRed', { limite: 3000 })) {
+      const x = d.datos, k = PESO[x.accion] || 0, t = num(x.creadoEn); if (!k || x.anulada) continue;
+      const m = t >= ini ? esta : t >= antes ? pasada : null; if (m) m.set(x.uid, (m.get(x.uid) || 0) + k);
+    }
+    return { esta, pasada };
+  });
+  async function vendedoresConVenta(v) {
+    const pubs = (await recientes()).filter(p => esVentaPub(p) && !(v && v.bloqueados.includes(p.autorId)));
+    const g = new Map();
+    for (const p of pubs) {
+      const x = g.get(p.uid) || { uid: p.uid, autorId: p.autorId, pubs: [], productos: [] };
+      x.pubs.push(p);
+      const items = p.propios ? p.propios.map(y => ({ nombre: y.nombre, imagen: (y.fotos || [])[0] || '', precio: num(y.precio), pub: p.id })) : (p.productos || []).map(y => ({ nombre: y.nombre, imagen: y.imagen || '', precio: num(y.precio), pub: p.id }));
+      for (const y of items) if (y.imagen && x.productos.length < 8) x.productos.push(y);
+      g.set(p.uid, x);
+    }
+    return [...g.values()].filter(x => x.productos.length);
+  }
+  async function cerradoPara(uid, sUid) {
+    if (!uid || uid === sUid) return null;
+    const h = await horarioDe(uid);
+    return abiertoAhora(h) ? null : h;
+  }
+  function fallaCerrado(pf, h) {
+    const n = primerNombre(pf.nombre) || 'Este vendedor', f = h.vacaciones && h.vacaciones.desde <= diaAR() && diaAR() <= h.vacaciones.hasta;
+    const cerroHoy = h.manual && num(h.manual.hasta) > Date.now() && h.manual.estado === 'cerrado';
+    const msg = f ? `${n} está de vacaciones hasta el ${h.vacaciones.hasta.split('-').reverse().slice(0, 2).join('/')}.` : cerroHoy ? `${n} cerró por hoy.` : `${n} está disponible ${textoHorario(h)}.`;
+    falla(409, msg, { cerrado: true, horario: textoHorario(h), vacaciones: !!f, vendedor: pf.id, nombre: limpio(`${pf.nombre || ''} ${pf.apellido || ''}`, 80) });
+  }
+  ruta('GET', '/horario', async ({ req }) => {
+    const s = await sesion(req), h = await bd.leer('horariosRed/' + s.uid);
+    return { horario: h && !h.pendiente ? h : null, configurado: !!(h && !h.pendiente), abierto: abiertoAhora(h), texto: textoHorario(h), hoy: diaAR() };
+  });
+  ruta('PUT', '/horario', async ({ req }) => {
+    const s = await sesion(req), b = await cuerpo(req);
+    await limitar(s.uid, 'horario', 60);
+    const HH = /^([01]\d|2[0-3]):[0-5]\d$/, FEC = /^\d{4}-\d{2}-\d{2}$/;
+    const franjas = (l, campo) => { const r = (Array.isArray(l) ? l : []).slice(0, 2).map(x => ({ d: String(x && x.d || ''), h: String(x && x.h || '') }));
+      for (const x of r) if (!HH.test(x.d) || !HH.test(x.h) || minutos(x.h) <= minutos(x.d)) falla(400, 'Revisá los horarios: "desde" tiene que ser antes que "hasta".', { campo });
+      return r; };
+    const siempre = b.siempre === true;
+    const dias = [...new Set((Array.isArray(b.dias) ? b.dias : []).map(Number).filter(d => Number.isInteger(d) && d >= 0 && d <= 6))];
+    const h = { siempre, dias: siempre ? [] : dias, franjas: siempre ? [] : franjas(b.franjas, 'franjas'), sabado: !siempre && dias.includes(6) && Array.isArray(b.sabado) && b.sabado.length ? franjas(b.sabado, 'sabado') : null, actualizado: Date.now() };
+    if (!siempre && !h.dias.length) falla(400, 'Elegí al menos un día', { campo: 'dias' });
+    if (!siempre && !h.franjas.length && !(h.dias.length === 1 && h.sabado)) falla(400, 'Elegí el horario de mañana, de tarde o los dos', { campo: 'franjas' });
+    const va = b.vacaciones;
+    if (va && (va.desde || va.hasta)) {
+      if (!FEC.test(va.desde || '') || !FEC.test(va.hasta || '') || va.hasta < va.desde) falla(400, 'Revisá las fechas de vacaciones', { campo: 'vacaciones' });
+      if (va.hasta < diaAR()) falla(400, 'Las vacaciones ya terminaron: elegí fechas de hoy en adelante', { campo: 'vacaciones' });
+      h.vacaciones = { desde: va.desde, hasta: va.hasta };
+    } else h.vacaciones = null;
+    h.manual = b.manual === 'abierto' || b.manual === 'cerrado' ? { estado: b.manual, hasta: finDelDiaAR() } : null;
+    await bd.guardar('horariosRed/' + s.uid, { ...h, pendiente: false });
+    memo.borrar('horarios'); memo.borrar('faltaHorario:' + s.uid);
+    const l = await bd.consultar('notificacionesRed', { donde: { uid: s.uid, accion: 'config_horario' }, limite: 20 });
+    await Promise.all(l.map(d => bd.guardar('notificacionesRed/' + d.id, { anulada: true, leida: true })));
+    return { horario: h, configurado: true, abierto: abiertoAhora(h), texto: textoHorario(h) };
+  });
+  const faltaHorario = uid => memo.usar('faltaHorario:' + uid, 5 * MIN, async () => {
+    const h = await bd.leer('horariosRed/' + uid);
+    if (h) return !!h.pendiente;
+    return (await recientes()).some(p => p.uid === uid && esVentaPub(p));
+  });
+  ruta('GET', '/vendedores/similares', async ({ req, q }) => {
+    const v = await miembro(req), pf = await perfilPorId(q.get('de'));
+    if (!pf) falla(404, 'No encontramos este vendedor');
+    const todos = await vendedoresConVenta(v), mio = todos.find(x => x.uid === pf.uid);
+    const rubros = rubrosDePubs(mio ? mio.pubs : (await recientes()).filter(p => p.uid === pf.uid && esVentaPub(p)));
+    const rk = await rankingSemana(), l = [];
+    for (const x of todos) {
+      if (x.uid === pf.uid || x.uid === v.s.uid || !abiertoAhora(await horarioDe(x.uid))) continue;
+      const r = rubrosDePubs(x.pubs); if (![...r].some(k => rubros.has(k))) continue;
+      const a = await perfilPorId(x.autorId); if (!a || v.bloqueados.includes(a.id)) continue;
+      const cerca = !!(v.lugar && v.lugar.ciudadClave && v.lugar.ciudadClave === a.ciudadClave);
+      l.push({ pts: (cerca ? 100 : 0) + (rk.esta.get(x.uid) || 0) + (rk.pasada.get(x.uid) || 0) / 10, item: { vendedor: tarjeta(a, v.lugar), productos: x.productos } });
+    }
+    return { vendedores: l.sort((a, b) => b.pts - a.pts).slice(0, 6).map(x => x.item) };
+  });
+  ruta('GET', '/vendedores/disponibles', async ({ req }) => {
+    const v = await visitante(req), rk = await rankingSemana(), l = [];
+    for (const x of await vendedoresConVenta(v)) {
+      if ((v.s && x.uid === v.s.uid) || !abiertoAhora(await horarioDe(x.uid))) continue;
+      const a = await perfilPorId(x.autorId); if (!a || (v.bloqueados || []).includes(a.id)) continue;
+      const e = rk.esta.get(x.uid) || 0, p = rk.pasada.get(x.uid) || 0;
+      l.push({ orden: [e > 0 ? 1 : 0, e, p, x.pubs.length], item: { vendedor: tarjeta(a, v.lugar), productos: x.productos.slice(0, 3) } });
+    }
+    l.sort((a, b) => { for (let i = 0; i < 4; i++) if (a.orden[i] !== b.orden[i]) return b.orden[i] - a.orden[i]; return 0; });
+    return { vendedores: l.slice(0, 12).map(x => x.item) };
+  });
   ruta('GET', '/vendedores', async ({ req, q }) => {
     const v = await miembro(req), rango = String(q.get('km') || '');
     conUbicacion(v, req);
@@ -1313,10 +1457,11 @@ function crearApp(deps) {
     const accion = b.que === 'foto' ? 'megusta_foto' : b.que === 'tienda' ? 'megusta_tienda' : b.que === 'catalogo' ? 'megusta_catalogo' : 'megusta_perfil';
     if (me) {
       const t = b.que === 'tienda' ? (await tiendasDe(pf.uid, await usuarioRW(pf.uid))).find(x => x.id === limpio(b.tienda, 60)) : null;
-      await Promise.all([sumarAfinidad(v.s.uid, pf.id, 2), avisar(pf.uid, quien, accion, t ? { tienda: t.id, tiendaNombre: t.nombre, vendedor: pf.id, objeto } : { vendedor: pf.id, objeto }, objeto)]);
+      await Promise.all([sumarAfinidad(v.s.uid, pf.id, 2), avisar(pf.uid, quien, accion, t ? { tienda: t.id, tiendaNombre: t.nombre, vendedor: pf.id, objeto } : { vendedor: pf.id, objeto }, objeto), rehecho(pf.uid, quien, 'quito_megusta', objeto)]);
     } else {
       const tid = b.que === 'tienda' ? limpio(b.tienda, 60) : '';
       await anularAvisos(pf.uid, quien, [accion], x => x.objeto ? x.objeto === objeto : (!tid || x.tienda === tid), accion + '_' + objeto);
+      await avisarDeshecho(pf.uid, quien, 'quito_megusta', { vendedor: pf.id, objeto }, objeto);
     }
     const c = await bd.leer('contadoresRed/' + objeto);
     return { meGusta: me, total: Math.max(0, num(c && c.total)) };
@@ -1325,6 +1470,7 @@ function crearApp(deps) {
     const { s } = await visitante(req);
     const pf = await perfilPorId(q.get('vendedor'));
     const { u } = await tiendaAbierta(pf, q.get('tienda'));
+    { const h = await cerradoPara(pf.uid, s && s.uid); if (h) fallaCerrado(pf, h); }
     const ctx = await contexto(), cat = q.get('cat');
     if (!catsDeTienda(q.get('tienda')).includes(cat)) falla(404, 'Este producto no pertenece a la tienda');
     const prod = productoDe(ctx, cat, q.get('id'));
@@ -1353,6 +1499,7 @@ function crearApp(deps) {
     if (!pub || pub.tipo !== 'combo' || pub.estado !== 'activa') falla(404, 'Este combo ya no está disponible');
     const h = await hidratar(pub);
     const pf = await perfilPorId(pub.autorId);
+    if (pf) { const h = await cerradoPara(pf.uid, s && s.uid); if (h) fallaCerrado(pf, h); }
     const actualizacion = h.combo.estado === 'sin_stock';
     if (!actualizacion && h.combo.estado !== 'ok') falla(409, avisoTienda(pf), { enActualizacion: true });
     const ctx = await contexto(), u = await usuarioRW(pub.uid);
@@ -1636,8 +1783,15 @@ function crearApp(deps) {
     const id = idReciente(), avisarVend = pub.avisarVendedores; delete pub.avisarVendedores;
     await bd.guardar('publicaciones/' + id, pub);
     memo.borrar('recientes'); memo.borrar('datosVendedores');
+    let pedirHorario = false;
+    if (esVentaPub(pub) && !(await bd.leer('horariosRed/' + pub.uid))) {
+      pedirHorario = true;
+      await bd.guardar('horariosRed/' + pub.uid, { pendiente: true, creadoEn: Date.now() }); memo.borrar('horarios'); memo.borrar('faltaHorario:' + pub.uid);
+      if (await bd.crear('avisosRed/config_horario_' + pub.uid, { creadoEn: Date.now() }))
+        await bd.guardar('notificacionesRed/' + idReciente(), { uid: pub.uid, de: pub.autorId, accion: 'config_horario', leida: false, creadoEn: Date.now() });
+    }
     if (avisarVend) await avisarPorConsulta({ id, ...pub }).catch(e => console.warn('avisos de consulta:', e && e.message));
-    return { publicacion: await hidratar({ id, ...pub }) };
+    return { publicacion: await hidratar({ id, ...pub }), ...(pedirHorario ? { pedirHorario: true } : {}) };
   });
   async function pubPropia(req, id) {
     const s = await sesion(req), pub = await pubPorId(id);
@@ -1729,6 +1883,7 @@ function crearApp(deps) {
     }
     const todas = [...pubs.values()], pub = todas[0];
     if (!pub) falla(400, 'Elegí al menos un producto');
+    for (const pb of todas) { const h = await cerradoPara(pb.uid, s.uid); if (h) fallaCerrado(await perfilPorId(pb.autorId), h); }
     if (todas.some(x => x.uid !== pub.uid)) falla(400, 'Cada pedido es con un solo vendedor');
     if (todas.some(x => !!x.servicio !== !!pub.servicio)) falla(400, 'Los servicios se contratan aparte de los productos');
     if (pub.uid === s.uid) falla(400, 'No podés comprarte a vos mismo');
@@ -1856,8 +2011,8 @@ function crearApp(deps) {
     else if (ult.length < 3 && num(pub.meGusta) - 1 > ult.length) ult = (await bd.consultar('meGustaRed', { donde: { publicacion: pub.id }, limite: 50 })).map(d => d.datos).filter(d => d.perfil !== quien).sort((a, b) => num(b.creadoEn) - num(a.creadoEn)).slice(0, 3).map(d => d.perfil);
     await bd.guardar('publicaciones/' + pub.id, { ultimosMG: ult });
     memo.borrar('pub:' + pub.id);
-    if (me) await Promise.all([sumarAfinidad(v.s.uid, pub.autorId, 2), avisar(pub.uid, quien, 'megusta_pub', { pub: pub.id, titulo: tituloPub(pub) }, pub.id)]);
-    else await anularAvisos(pub.uid, quien, ['megusta_pub'], x => x.pub === pub.id, 'megusta_pub_' + pub.id);
+    if (me) await Promise.all([sumarAfinidad(v.s.uid, pub.autorId, 2), avisar(pub.uid, quien, 'megusta_pub', { pub: pub.id, titulo: tituloPub(pub) }, pub.id), rehecho(pub.uid, quien, 'quito_megusta', pub.id)]);
+    else { await anularAvisos(pub.uid, quien, ['megusta_pub'], x => x.pub === pub.id, 'megusta_pub_' + pub.id); await avisarDeshecho(pub.uid, quien, 'quito_megusta', { pub: pub.id, titulo: tituloPub(pub) }, pub.id); }
     return { meGusta: me, total: Math.max(0, num(pub.meGusta) + (me ? 1 : -1)) };
   });
   ruta('GET', '/megusta', async ({ req, q }) => {
@@ -1917,7 +2072,8 @@ function crearApp(deps) {
     let me;
     if (await bd.crear(r, { comentario: p.id, perfil: quien, uid: v.s.uid, creadoEn: Date.now() })) { await bd.sumar('comentariosRed/' + p.id, { meGusta: 1 }); me = true; }
     else { await bd.borrar(r); await bd.sumar('comentariosRed/' + p.id, { meGusta: -1 }); me = false; }
-    if (me && pub) await avisar(d.uid, quien, 'megusta_com', { pub: pub.id, titulo: tituloPub(pub), texto: limpio(d.texto, 80) }, p.id);
+    if (me && pub) await Promise.all([avisar(d.uid, quien, 'megusta_com', { pub: pub.id, titulo: tituloPub(pub), texto: limpio(d.texto, 80) }, p.id), rehecho(d.uid, quien, 'quito_megusta', 'c' + p.id)]);
+    else if (!me && pub) { await anularAvisos(d.uid, quien, ['megusta_com'], x => x.pub === pub.id && x.texto === limpio(d.texto, 80), 'megusta_com_' + p.id); await avisarDeshecho(d.uid, quien, 'quito_megusta', { pub: pub.id, titulo: tituloPub(pub) }, 'c' + p.id); }
     return { meGusta: me, total: Math.max(0, num(d.meGusta) + (me ? 1 : -1)) };
   });
   ruta('DELETE', '/comentarios/:id', async ({ req, p }) => {
@@ -1931,6 +2087,7 @@ function crearApp(deps) {
       const es = x => x.comentario ? x.comentario === p.id : x.pub === pub.id && x.texto === String(d.texto || '').slice(0, 80);
       const otros = d.respondeA ? await bd.leer('comentariosRed/' + d.respondeA) : null;
       await Promise.all([...new Set([pub.uid, otros && otros.uid].filter(Boolean))].map(u => anularAvisos(u, d.autorId, ['comentario', 'respuesta'], es)));
+      if (d.uid === s.uid && pub.uid !== s.uid) await avisarDeshecho(pub.uid, d.autorId, 'borro_comentario', { pub: pub.id, titulo: tituloPub(pub) }, p.id);
     }
     return { borrado: true };
   });
@@ -2054,6 +2211,7 @@ function crearApp(deps) {
     if (b.publicacion && (!pub || pub.estado !== 'activa')) falla(404, 'Esta publicación ya no está disponible');
     const esCombo = !!(pub && b.combo);
     const pf = await perfilPorId(pub ? pub.autorId : b.vendedor);
+    if (pf) { const h = await cerradoPara(pf.uid, s.uid); if (h) fallaCerrado(pf, h); }
     const tiendaId = pub ? pub.tienda : b.tienda;
     const { u } = await tiendaAbierta(pf, tiendaId);
     if (pf.uid === s.uid) falla(400, 'No podés comprarte a vos mismo');
@@ -2594,9 +2752,19 @@ function crearApp(deps) {
       const a = await perfilPorId(d.datos.de);
       if (!a || v.bloqueados.includes(a.id)) continue;
       const x = d.datos;
-      notificaciones.push({ id: d.id, accion: x.accion, leida: !!x.leida, anulada: !!x.anulada, creadoEn: x.creadoEn, autor: tarjeta(a), pub: x.pub || '', titulo: x.titulo || '', tienda: x.tienda || '', tiendaNombre: x.tiendaNombre || '', vendedor: x.vendedor || '', texto: x.texto || '', estrellas: num(x.estrellas) || 0, compra: x.compra || '', ...(x.servicio ? { servicio: true } : {}), ...(x.calif ? { calif: true } : {}) });
+      if (x.oculta) continue;
+      const anon = DESHECHOS.includes(x.accion) || x.accion === 'config_horario';
+      notificaciones.push({ id: d.id, accion: x.accion, leida: !!x.leida, anulada: !!x.anulada, creadoEn: x.creadoEn, autor: anon ? { id: '', nombre: 'Un usuario', apellido: '', foto: '', tipo: 'cliente' } : tarjeta(a), pub: x.pub || '', titulo: x.titulo || '', tienda: x.tienda || '', tiendaNombre: x.tiendaNombre || '', vendedor: x.vendedor || '', texto: x.texto || '', estrellas: num(x.estrellas) || 0, compra: x.compra || '', ...(x.servicio ? { servicio: true } : {}), ...(x.calif ? { calif: true } : {}) });
     }
     return { notificaciones, sinLeer: notificaciones.filter(x => !x.leida && !x.anulada).length };
+  });
+  ruta('POST', '/notificaciones/ocultar', async ({ req }) => {
+    const s = await sesion(req), b = await cuerpo(req);
+    const ids = (Array.isArray(b.ids) ? b.ids : []).map(String).filter(x => /^\d{13}[a-z0-9]{6}$/.test(x)).slice(0, 30);
+    if (!ids.length) falla(400, 'Indicá qué notificación ocultar');
+    let n = 0;
+    for (const id of ids) { const d = await bd.leer('notificacionesRed/' + id); if (d && d.uid === s.uid) { await bd.guardar('notificacionesRed/' + id, { oculta: true, leida: true, globo: false }); n++; } }
+    return { ocultas: n };
   });
   ruta('POST', '/notificaciones/limpiar', async ({ req }) => {
     const s = await sesion(req);
@@ -2615,7 +2783,7 @@ function crearApp(deps) {
     const globos = [];
     for (const d of g.slice(0, 5)) { const de = await perfilPorId(d.datos.de); globos.push({ id: d.id, accion: d.datos.accion, compra: d.datos.compra || '', titulo: d.datos.titulo || '', vendedor: de ? { nombre: primerNombre(de.nombre), foto: de.foto || '' } : null }); }
     const pc = await memo.usar('pc:' + s.uid, 60 * 1000, async () => porConfirmar(await comprasDe(s.uid)).length);
-    return { sinLeer: l.length, pedidosNuevos: l.filter(x => ['pedido', 'consulta'].includes(x.accion)).length, comprasNuevas: g.length, globos, porConfirmar: pc };
+    return { sinLeer: l.length, pedidosNuevos: l.filter(x => ['pedido', 'consulta'].includes(x.accion)).length, comprasNuevas: g.length, globos, porConfirmar: pc, faltaHorario: await faltaHorario(s.uid) };
   });
   ruta('POST', '/notificaciones/leidas', async ({ req }) => {
     const s = await sesion(req);
@@ -2633,7 +2801,8 @@ function crearApp(deps) {
     if (await bd.crear(r, { seguidor: quien, seguido: pf.id, uid: v.s.uid, creadoEn: Date.now() })) { await Promise.all([bd.sumar('perfilesPublicos/' + pf.id, { seguidores: 1 }), bd.sumar('perfilesPublicos/' + quien, { siguiendo: 1 })]); sigo = true; }
     else { await bd.borrar(r); await Promise.all([bd.sumar('perfilesPublicos/' + pf.id, { seguidores: -1 }), bd.sumar('perfilesPublicos/' + quien, { siguiendo: -1 })]); sigo = false; }
     memo.borrar('p:' + pf.id); memo.borrar('p:' + quien);
-    if (sigo) await Promise.all([sumarAfinidad(v.s.uid, pf.id, 4), avisar(pf.uid, quien, 'seguir', {}, pf.id)]);
+    if (sigo) await Promise.all([sumarAfinidad(v.s.uid, pf.id, 4), avisar(pf.uid, quien, 'seguir', {}, pf.id), rehecho(pf.uid, quien, 'dejo_seguir', pf.id)]);
+    else { await anularAvisos(pf.uid, quien, ['seguir'], () => true, 'seguir_' + pf.id); await avisarDeshecho(pf.uid, quien, 'dejo_seguir', {}, pf.id); }
     return { sigo, seguidores: Math.max(0, num(pf.seguidores) + (sigo ? 1 : -1)) };
   });
   ruta('POST', '/perfil/:id/favorito', async ({ req, p }) => {
@@ -2727,7 +2896,8 @@ function crearApp(deps) {
     let me;
     if (await bd.crear(r, { comentario: p.id, perfil: quien, uid: v.s.uid, creadoEn: Date.now() })) { await bd.sumar('comentariosPerfilRed/' + p.id, { meGusta: 1 }); me = true; }
     else { await bd.borrar(r); await bd.sumar('comentariosPerfilRed/' + p.id, { meGusta: -1 }); me = false; }
-    if (me && d.uid !== v.s.uid) await avisar(d.uid, quien, 'megusta_com', { texto: limpio(d.texto, 80), vendedor: d.perfil, calif: true }, 'cp' + p.id);
+    if (me && d.uid !== v.s.uid) await Promise.all([avisar(d.uid, quien, 'megusta_com', { texto: limpio(d.texto, 80), vendedor: d.perfil, calif: true }, 'cp' + p.id), rehecho(d.uid, quien, 'quito_megusta', 'cp' + p.id)]);
+    else if (!me && d.uid !== v.s.uid) { await anularAvisos(d.uid, quien, ['megusta_com'], x => x.calif && x.texto === limpio(d.texto, 80), 'megusta_com_cp' + p.id); await avisarDeshecho(d.uid, quien, 'quito_megusta', { vendedor: d.perfil }, 'cp' + p.id); }
     return { meGusta: me, total: Math.max(0, num(d.meGusta) + (me ? 1 : -1)) };
   });
   ruta('DELETE', '/perfil/comentarios/:id', async ({ req, p }) => {
@@ -2738,6 +2908,12 @@ function crearApp(deps) {
     await bd.guardar('comentariosPerfilRed/' + p.id, { estado: 'borrado', texto: '' });
     const est = num(d.estrellas);
     if (pf) { await bd.sumar('perfilesPublicos/' + pf.id, est ? { comentariosPerfil: -1, calSuma: -est, calCant: -1 } : { comentariosPerfil: -1 }); memo.borrar('p:' + pf.id); }
+    if (pf && d.uid === s.uid && pf.uid !== s.uid && d.autorId) {
+      const txt = String(d.texto || '').slice(0, 80);
+      await anularAvisos(pf.uid, d.autorId, ['comentario_perfil'], x => x.texto === txt);
+      if (d.respondeA) { const r0 = await bd.leer('comentariosPerfilRed/' + d.respondeA); if (r0 && r0.uid !== s.uid) await anularAvisos(r0.uid, d.autorId, ['respuesta_perfil'], x => x.texto === txt); }
+      else await avisarDeshecho(pf.uid, d.autorId, est ? 'borro_calif' : 'borro_comentario', { vendedor: pf.id }, 'cp' + p.id);
+    }
     return { borrado: true };
   });
   ruta('GET', '/megusta/quienes', async ({ req, q }) => {
