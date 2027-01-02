@@ -4,7 +4,7 @@ self.addEventListener('push', e => {
   let d = {}; try { d = e.data ? e.data.json() : {}; } catch (_) { d = { texto: e.data ? e.data.text() : '' }; }
   e.waitUntil(self.registration.showNotification(d.titulo || 'Wayshop', {
     body: d.texto || 'Tenés un aviso nuevo', icon: '/wayshop.png', badge: '/wayshop.png', data: { enlace: d.enlace || '/redsocial' },
-    tag: 'ws-' + Date.now(), renotify: true, vibrate: [200, 100, 200],
+    tag: d.tag || ('ws-' + Date.now()), renotify: true, vibrate: [200, 100, 200],
   }));
 });
 self.addEventListener('notificationclick', e => {
