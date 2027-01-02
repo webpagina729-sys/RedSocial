@@ -85,7 +85,10 @@ export const base = {
   'perfilesPublicos/cdemosofia01': { tipo: 'cliente', uid: 'cli_sofia', nombre: 'Sofía', apellido: 'Luna', foto: '', activo: true, ...lugar.bb },
   ...Object.fromEntries([['Sofía', 'Luna', 4, 312000, 30], ['Pablo', 'Ríos', 2, 148000, 200], ['Marina', 'Gómez', 1, 51040, 50], ['Julieta', 'Paz', 1, 48100, 400], ['Tomás', 'Vera', 3, 226000, 120]]
     .map(([nombre, apellido, totalPedidos, totalGastado, hace], i) => [`usuarios/ven_lucia/clientes/29100000${i}`, { nombre, apellido, totalPedidos, totalGastado, ultimoPedido: new Date(AHORA - hace * HORA).toLocaleDateString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' }) + ' 12:00' }])),
-  'usuarios/ven_lucia/pedidos/demo_p1': { estado: 'pendiente', total: 48100, nombre: 'Julieta', apellido: 'Paz' }, 'usuarios/ven_lucia/pedidos/demo_p2': { estado: 'aprobado', total: 51040, nombre: 'Marina', apellido: 'Gómez' },
+  'usuarios/ven_lucia/pedidos/demo_p1': { estado: 'pendiente', total: 48100, nombre: 'Julieta', apellido: 'Paz', telefono: '2914000001', productos: ['Zapatilla urbana Celeste Nube'], cantidades: [1], preciosIndividuales: [48100], creadoEn: AHORA - 20 * HORA },
+  'usuarios/ven_lucia/pedidos/demo_p2': { estado: 'aprobado', total: 51040, nombre: 'Marina', apellido: 'Gómez', telefono: '2914000002', productos: ['Zapatilla running Verde Lima'], cantidades: [1], preciosIndividuales: [51040], creadoEn: AHORA - 50 * HORA },
+  'usuarios/ven_lucia/pedidos/demo_p3': { estado: 'entregado', total: 96200, nombre: 'Sofía', apellido: 'Luna', telefono: '2914000003', productos: ['Zapatilla urbana Celeste Nube'], cantidades: [2], preciosIndividuales: [48100], creadoEn: AHORA - 300 * HORA },
+  'usuarios/ven_lucia/pedidos/demo_p4': { estado: 'aprobado', total: 48100, nombre: 'Sofía', apellido: 'Luna', telefono: '2914000003', productos: ['Zapatilla urbana Celeste Nube'], cantidades: [1], preciosIndividuales: [48100], creadoEn: AHORA - 30 * HORA },
   ['calificaciones/' + idDe(70, 'gggggg')]: { vendedorPerfil: 'vdemolucia01', clienteNombre: 'Sofía L.', estrellas: 5, comentario: 'Súper atenta, llegó todo perfecto.', creadoEn: AHORA - 70 * HORA },
   ['calificaciones/' + idDe(120, 'hhhhhh')]: { vendedorPerfil: 'vdemolucia01', clienteNombre: 'Pablo R.', estrellas: 4, comentario: 'Muy buena calidad.', creadoEn: AHORA - 120 * HORA },
   'sociedades/SOC-1': { nombreSociedad: 'Pasos del Sur', ciudad: 'bahía blanca', ciudadLabel: 'Bahía Blanca', categoria: 'calzados', estado: 'abierta', creadoEn: AHORA - 90 * HORA, miembros: [miembro('ven_lucia', 'creador'), miembro('ven_martin')], repartoPorMiembro: [{ cliente: 'dato privado' }] },
@@ -98,8 +101,57 @@ const LOCALIDADES = [['Bahía Blanca', 'Buenos Aires', -38.718, -62.266], ['Punt
   ['San Miguel de Tucumán', 'Tucumán', -26.808, -65.217], ['Posadas', 'Misiones', -27.367, -55.896], ['Salta', 'Salta', -24.782, -65.412]];
 const plano = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
+function deliveryDemo(bd) {
+  const DIA = 864e5, hoy = Date.UTC(2026, 11, 20);
+  const deliverys = [
+    { id: 'dlvdemo0001', nombre: 'Martín Moto', foto: '', ciudad: 'Bahía Blanca', provincia: 'Buenos Aires', vehiculo: 'moto', bio: 'Envíos rápidos en el centro y barrios cercanos.', turnosTexto: 'Mañana y tarde', horarioTexto: 'de 9 a 20',
+      estrellas: 4.8, calificaciones: 12, entregas: 86, tiempoMin: 24, pendientes: 0, noLlegaron: 1, negocios: 3, alta: hoy - 210 * DIA, telefono: '5492914000001' },
+    { id: 'dlvdemo0002', nombre: 'Sofía Bici', foto: '', ciudad: 'Bahía Blanca', provincia: 'Buenos Aires', vehiculo: 'bicicleta', bio: 'Microcentro. Cuido cada paquete.', turnosTexto: 'Tarde', horarioTexto: 'de 14 a 20',
+      estrellas: 4.5, calificaciones: 4, entregas: 23, tiempoMin: 31, pendientes: 1, noLlegaron: 0, negocios: 1, alta: hoy - 45 * DIA, telefono: '5492914000002' },
+    { id: 'dlvdemo0003', nombre: 'Lucas Auto', foto: '', ciudad: 'Bahía Blanca', provincia: 'Buenos Aires', vehiculo: 'auto', bio: '', turnosTexto: 'Noche', horarioTexto: 'de 20 a 24',
+      estrellas: 0, calificaciones: 0, entregas: 0, tiempoMin: 0, pendientes: 0, noLlegaron: 0, negocios: 0, alta: hoy - 6 * DIA, telefono: '5492914000003' },
+  ];
+  const vinculos = { get: async k => (await bd.leer('demoDeliveryVinculos/' + k)) || undefined, set: (k, v) => bd.guardar('demoDeliveryVinculos/' + k, v), delete: k => bd.borrar('demoDeliveryVinculos/' + k) };
+  const pedidos = { get: async k => (await bd.leer('demoDeliveryPedidos/' + k.replace(':', '_'))) || undefined, set: (k, v) => bd.guardar('demoDeliveryPedidos/' + k.replace(':', '_'), v) };
+  const sinTel = ({ telefono, ...d }) => d;
+  const falla = (status, error, extra = {}) => { throw Object.assign(new Error(error), { status, datos: { error, ...extra } }); };
+  return async (camino, b) => {
+    let m;
+    if ((m = /^\/interno\/negocio\/(.+)$/.exec(camino))) {
+      const v = await vinculos.get(decodeURIComponent(m[1]));
+      return { vinculo: v ? { id: v.id, estado: v.estado, telefono: v.telefono, precioViaje: v.precioViaje, vence: v.vence, delivery: v.estado === 'activo' ? sinTel(deliverys.find(d => d.id === v.deliveryId)) : null } : null };
+    }
+    if (camino === '/interno/buscar') return { deliverys: deliverys.filter(d => plano(d.ciudad) === plano(b.ciudad)).map(d => ({ ...sinTel(d), coinciden: ['manana'], completo: true })) };
+    if ((m = /^\/interno\/delivery\/(.+)$/.exec(camino))) {
+      const d = deliverys.find(x => x.id === decodeURIComponent(m[1])) || falla(404, 'Ese delivery ya no está disponible');
+      return { delivery: d, calificaciones: d.calificaciones ? [{ negocio: 'Kiosco Centro', estrellas: 5, texto: 'Puntual y muy amable.', creado: hoy - 9 * DIA }, { negocio: 'Ropa Sur', estrellas: 4, texto: '', creado: hoy - 30 * DIA }] : [] };
+    }
+    if (camino === '/interno/vinculo') {
+      const d = deliverys.find(x => x.id === b.deliveryId) || falla(404, 'Ese delivery ya no está disponible');
+      const v = { id: 'vdemo' + Date.now().toString(36), estado: 'pendiente', deliveryId: d.id, telefono: d.telefono, precioViaje: b.precioViaje, vence: Date.now() + 2 * DIA };
+      await vinculos.set(b.negocioId, v);
+      return { vinculoId: v.id, codigo: '4821', telefono: d.telefono, enlace: 'https://enviosadomicilio.revendeways.shop/?vincular=1', vence: v.vence, yaTieneCuenta: true };
+    }
+    if (camino === '/interno/desvincular') { await vinculos.delete(b.negocioId); return { ok: true }; }
+    if (camino === '/interno/pedido') {
+      const v = (await vinculos.get(b.negocioId)) || falla(409, 'Este negocio no tiene delivery', { sinDelivery: true });
+      const k = b.origen + ':' + b.externo, ya = await pedidos.get(k);
+      if (!ya) await pedidos.set(k, { estado: 'nuevo', cliente: b.cliente, items: b.items });
+      return { id: k, estado: ya ? ya.estado : 'nuevo', enEspera: v.estado !== 'activo' };
+    }
+    if (camino === '/interno/enviado') {
+      const k = (b.origen === 'rw' ? 'rw' : 'wayshop') + ':' + b.externo, x = (await pedidos.get(k)) || falla(404, 'Este pedido no está en Delivery Ways', { sinPedido: true });
+      if (x.estado === 'nuevo') await pedidos.set(k, { estado: 'en_camino' });
+      return { estado: x.estado === 'nuevo' ? 'en_camino' : x.estado };
+    }
+    if (camino === '/interno/no-llego') { const k = (b.origen === 'rw' ? 'rw' : 'wayshop') + ':' + b.externo; if (await pedidos.get(k)) await pedidos.set(k, { estado: 'no_llego' }); return { ok: true }; }
+    falla(404, 'No encontrado');
+  };
+}
+
 export function dependenciasDemo(bd, env = {}) {
   return {
+    delivery: deliveryDemo(bd),
     bd, env: { DEMO: true, ...env },
     verificarToken: async t => (t.startsWith('demo:') ? { uid: t.slice(5), email: t.slice(5) + '@ejemplo.com' } : null),
     catalogoBase: async () => catalogo,
@@ -111,6 +163,11 @@ export function dependenciasDemo(bd, env = {}) {
       return { ok: true, pedidoId, numeroPedidoCliente: String(1000000 + Math.floor(Math.random() * 9e5)) };
     },
     registrarLegales: async () => {},
+    async crearEnlaceTienda(x, token) {
+      if (!String(token).startsWith('demo:' + x.uid)) throw new Error('No autorizado');
+      await bd.guardar('slugs/' + x.slugId, { codigoVendedor: x.codigoVendedor, uid: x.uid, cat: x.cat, cfg: x.cfg, promo: x.promo || null, creadoEn: Date.now() });
+      return x.slugId;
+    },
     buscarDireccion: async (dir, ciudad) => (ciudad === 'Bahía Blanca' ? { lat: -38.718 + (dir.length % 7) / 100, lon: -62.266 - (dir.length % 5) / 100 } : null),
     buscarLocalidades: async (prov, nom) => LOCALIDADES.filter(l => plano(l[0]).includes(plano(nom)) && (!prov || plano(l[1]) === plano(prov))).map(l => ({ nombre: l[0], provincia: l[1], lat: l[2], lon: l[3] })),
     fotos: null,
