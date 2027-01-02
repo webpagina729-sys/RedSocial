@@ -143,6 +143,15 @@ function textoHorario(h) {
   if (sab) partes.push(`los sábados ${franjasTexto(h.sabado)}`);
   return partes.join('; ');
 }
+function turnosDeHorario(h) {
+  if (!h || h.pendiente || h.siempre) return ['siempre'];
+  const t = new Set();
+  for (const x of [...(h.franjas || []), ...(h.sabado || [])]) {
+    const d = minutos(x.d); let hh = minutos(x.h) || 1440; if (hh <= d) hh += 1440;
+    for (let m = d; m < hh; m += 30) { const k = m % 1440; t.add(k >= 360 && k < 780 ? 'manana' : k >= 780 && k < 1200 ? 'tarde' : 'noche'); }
+  }
+  return t.size ? [...t] : ['siempre'];
+}
 function tokens(texto) {
   return [...new Set(clave(texto).split(' ').filter(t => t.length > 2 && !VACIAS.has(t) && !/^\d{1,2}$/.test(t)))].slice(0, 40);
 }
@@ -823,15 +832,25 @@ function crearApp(deps) {
     respuesta_perfil: (n, x) => ['💬 Te respondieron', `${n} respondió tu comentario${x.texto ? `: «${limpio(x.texto, 60)}»` : ''}`],
     compartio_pub: (n, x) => ['🔁 Compartieron tu publicación', `${n} compartió tu publicación${x.titulo ? ` «${limpio(x.titulo, 60)}»` : ''}`],
     compartio_tienda: (n, x) => ['🔁 Compartieron tu tienda', `${n} compartió tu tienda${x.tiendaNombre ? ` «${limpio(x.tiendaNombre, 40)}»` : ''}`],
+    compra_presupuesto: (n, x) => ['🧾 Te mandaron un presupuesto', `${n} te pasó un presupuesto de ${pesosAR(x.monto)}. Entrá para aceptarlo.`],
+    compra_turno: (n, x) => ['📅 Te propusieron un turno', `${n} te propone ${x.cuando}. Entrá para aceptarlo.`],
+    compra_turno_manana: (n, x) => ['⏰ Recordatorio de tu turno', `Tenés turno con ${n} ${x.cuando}.`],
+    compra_turno_30: (n, x) => ['⏰ Tu turno es en 30 minutos', `Con ${n}, ${x.cuando}.`],
+    serv_presupuesto_ok: (n, x) => ['✅ Aceptaron tu presupuesto', `${n} aceptó tu presupuesto de ${pesosAR(x.monto)}.`],
+    serv_presupuesto_no: (n, x) => ['🧾 Presupuesto rechazado', `${n} no aceptó tu presupuesto de ${pesosAR(x.monto)}.`],
+    serv_turno_ok: (n, x) => ['✅ Turno confirmado', `${n} aceptó el turno: ${x.cuando}.`],
+    serv_turno_no: (n, x) => ['📅 Te pidieron otro horario', `${n} no puede ${x.cuando}. Proponele otro turno.`],
+    serv_turno_manana: (n, x) => ['⏰ Recordatorio de turno', `Tenés turno con ${n} ${x.cuando}.`],
+    serv_turno_30: (n, x) => ['⏰ Turno en 30 minutos', `Con ${n}, ${x.cuando}.`],
   };
   const tienePush = uid => memo.usar('tienePush:' + uid, 5 * MIN, async () => (await bd.consultar('pushRed', { donde: { uid }, limite: 1 })).length > 0);
   async function avisoAlCelular(paraUid, de, accion, extra) {
     try {
       const f = PUSH_TEXTO[accion]; if (!f || !(await tienePush(paraUid))) return;
-      const cosa = extra.pub ? 'p' + extra.pub : extra.tienda ? 't' + extra.tienda : extra.objeto ? 'o' + extra.objeto : 'v' + (extra.vendedor || '');
+      const cosa = extra.compra ? 'c' + extra.compra : extra.pub ? 'p' + extra.pub : extra.tienda ? 't' + extra.tienda : extra.objeto ? 'o' + extra.objeto : 'v' + (extra.vendedor || '');
       if (!(await bd.crear(`avisosRed/push_${paraUid}_${accion}_${cosa}_${Math.floor(Date.now() / (10 * MIN))}`.replace(/[^\w-]/g, '_').slice(0, 300), { creadoEn: Date.now() }))) return;
       const [titulo, texto] = f(primerNombre(de.nombre) || 'Alguien', extra);
-      const enlace = '/redsocial' + (extra.pub ? '#/publicacion/' + extra.pub : /perfil/.test(accion) || extra.calif ? '#/yo/comentarios' : '#/yo');
+      const enlace = '/redsocial' + (/^compra_/.test(accion) ? '#/compras/contrataciones' : /^serv_/.test(accion) ? '#/pedidos-recibidos' : extra.pub ? '#/publicacion/' + extra.pub : /perfil/.test(accion) || extra.calif ? '#/yo/comentarios' : '#/yo');
       await Promise.race([empujar(paraUid, { titulo, texto, enlace, tag: 'ws-' + accion + '-' + cosa }), new Promise(r => setTimeout(r, 2500))]);
     } catch (e) { console.warn('aviso al celular:', e && e.message); }
   }
@@ -1896,7 +1915,7 @@ function crearApp(deps) {
 
   const DOMINIO_RED = env.DOMINIO || 'https://wayshop.revendeways.shop';
   const primerNombre = s => (limpio(s, 40).split(/\s+/)[0] || '');
-  async function consultaPropia(req, fondo, entradas) {
+  async function consultaPropia(req, fondo, entradas, opciones = {}) {
     const { s, c } = await cliente(req);
     entradas = (Array.isArray(entradas) ? entradas : []).slice(0, 30);
     const pubs = new Map();
@@ -1938,6 +1957,10 @@ function crearApp(deps) {
     });
     const tel = await whatsappDelAutor(pub);
     if (!tel) falla(409, 'Este vendedor todavía no cargó su WhatsApp');
+    const opc = opciones && typeof opciones === 'object' ? opciones : {};
+    const entrega = pub.servicio ? '' : ['retiro', 'domicilio'].includes(opc.entrega) ? opc.entrega : '';
+    if (entrega === 'domicilio' && !limpio(c.direccion)) falla(400, 'Completá tu dirección en tu perfil (Mis datos) para recibirlo a domicilio', { completarDireccion: true });
+    const envio = entrega === 'domicilio' ? await envioDe(pub.uid) : 0, pago = entrega === 'domicilio' && opc.pago === 'al_recibir' ? 'al_recibir' : 'junto';
     await sinComprasSinConfirmar(s.uid);
     const porPub = new Map(); for (const l of lineas) porPub.set(l.pb, (porPub.get(l.pb) || 0) + l.cantidad);
     for (const [pb, n] of porPub) alcanzaDisponible(pb, n);
@@ -1950,11 +1973,13 @@ function crearApp(deps) {
       serv ? 'Vi tu servicio y quiero contratar:' : varias ? 'Vi tu catálogo y quiero comprar:' : `Vi tu publicación y quiero comprar:`,
       ...lineas.map(l => serv ? `• ${l.x.nombre}${l.variante ? ` (${l.variante})` : ''}${l.m2 ? ` · ${String(l.m2).replace('.', ',')} m²` : ''}: ${pesosAR(l.precio)}`
         : `• ${l.x.nombre}${l.variante ? ` (${VARIANTES[l.x.variantes.tipo]}: ${l.variante})` : ''} × ${l.cantidad}: ${pesosAR(l.precio * l.cantidad)}`),
-      ...(lineas.length > 1 ? [`Total: ${pesosAR(total)}`] : []),
-      serv ? '¿Tenés disponibilidad? Contame cómo coordinamos el trabajo y el pago. ¡Gracias!' : '¿Lo tenés disponible? Contame cómo coordinamos el pago y la entrega. ¡Gracias!',
+      ...(entrega === 'retiro' ? ['Entrega: lo retiro yo.'] : entrega === 'domicilio' ? [`Entrega: a domicilio, en ${limpio(c.direccion, 120)}.${envio ? ` Envío ${pesosAR(envio)}, ${pago === 'junto' ? 'lo pago junto con el total' : 'lo pago al recibir'}.` : ' El envío lo coordinamos.'}`] : []),
+      ...(lineas.length > 1 || (envio && pago === 'junto') ? [`Total${envio && pago === 'junto' ? ' con envío' : ''}: ${pesosAR(total + (pago === 'junto' ? envio : 0))}`] : []),
+      serv ? '¿Tenés disponibilidad? Contame cómo coordinamos el trabajo y el pago. ¡Gracias!' : `¿Lo tenés disponible? Contame cómo coordinamos el pago y ${entrega === 'retiro' ? 'el retiro' : entrega === 'domicilio' ? 'el envío' : 'la entrega'}. ¡Gracias!`,
       varias ? `${DOMINIO_RED}/c/${pub.autorId}` : `${DOMINIO_RED}/p/${pub.id}`].join('\n');
     await bd.guardar('consultasRed/' + idReciente(), { estado: 'pendiente', compradorPerfil: c.perfilId, publicacion: pub.id, comprador: s.uid, vendedorUid: pub.uid,
       items: lineas.map(l => ({ pid: l.x.pid, variante: l.variante, cantidad: l.cantidad, precio: l.precio, ...(l.m2 ? { m2: l.m2 } : {}), ...(varias ? { pub: l.pb.id } : {}) })), creadoEn: Date.now(),
+      ...(entrega ? { entrega, ...(entrega === 'domicilio' ? { pago, envio } : {}) } : {}),
       ...(serv ? { servicio: true, peso: Math.max(...lineas.map(l => (l.x.servicio ? pesoServicio(l.x, l.m2) : 1))) } : {}) });
     for (const pb of todas) fondo(sumarInteraccion(pb, s.uid, 'compra', 5));
     await Promise.all([sumarAfinidad(s.uid, pub.autorId, 6), anotarCliente(pub.uid, pub.autorId, s.uid, c.perfilId),
@@ -1969,9 +1994,9 @@ function crearApp(deps) {
     if (!pub || pub.estado !== 'activa' || pub.tipo !== 'venta') falla(404, 'Esta publicación ya no está disponible');
     const items = (Array.isArray(b.items) ? b.items : []).slice(0, 20);
     if (!items.length) falla(400, 'Elegí al menos un producto');
-    return consultaPropia(req, fondo, items.map(it => ({ ...(it && typeof it === 'object' ? it : {}), publicacion: pub.id })));
+    return consultaPropia(req, fondo, items.map(it => ({ ...(it && typeof it === 'object' ? it : {}), publicacion: pub.id })), b);
   });
-  ruta('POST', '/consultar-carrito', async ({ req, fondo }) => consultaPropia(req, fondo, (await cuerpo(req)).items));
+  ruta('POST', '/consultar-carrito', async ({ req, fondo }) => { const b = await cuerpo(req); return consultaPropia(req, fondo, b.items, b); });
 
   ruta('GET', '/perfil/:id/catalogo', async ({ req, p }) => {
     const v = await visitante(req), pf = await perfilPorId(p.id);
@@ -2804,6 +2829,7 @@ function crearApp(deps) {
     const s = await sesion(req, false);
     if (!s) return { sinLeer: 0 };
     await revisarAprobadosRW(s.uid).catch(() => {});
+    await recordarTurnosSeguido();
     const l = (await bd.consultar('notificacionesRed', { donde: { uid: s.uid, leida: false }, limite: 99 })).map(d => d.datos);
     const g = (await bd.consultar('notificacionesRed', { donde: { uid: s.uid, globo: true }, limite: 30 })).sort((a, b) => num(b.datos.creadoEn) - num(a.datos.creadoEn) || (b.id > a.id ? 1 : -1));
     await precargar([], g.map(d => d.datos.de));
@@ -2886,7 +2912,7 @@ function crearApp(deps) {
     if (!pf || (pf.tipo === 'cliente' && pf.activo === false)) falla(404, 'No encontramos este perfil');
     if (largo(b.texto) > COMENTARIO_MAX) falla(400, `El comentario puede tener hasta ${COMENTARIO_MAX} caracteres`);
     const texto = limpio(String(b.texto || '').replace(/\s+/g, ' '), COMENTARIO_MAX);
-    if (!texto) falla(400, 'Escribí tu comentario');
+    if (!texto && (b.responde || !(num(b.estrellas) >= 1))) falla(400, 'Escribí tu comentario');
     const resp = b.responde && ID_COM.test(b.responde) ? await bd.leer('comentariosPerfilRed/' + b.responde) : null;
     if (b.responde && (!resp || resp.estado !== 'activo' || resp.perfil !== pf.id)) falla(404, 'El comentario que querés responder ya no existe');
     const estrellas = Math.floor(num(b.estrellas));
@@ -3074,13 +3100,13 @@ function crearApp(deps) {
     for (const d of docs) {
       const x = d.datos, p = pubs.get(x.publicacion), comp = x.compradorPerfil ? await perfilPorId(x.compradorPerfil) : null;
       const items = (x.items || []).map(it => { const pr = (((it.pub ? pubs.get(it.pub) : p) || {}).propios || []).find(y => y.pid === it.pid); return { nombre: pr ? pr.nombre : x.servicio ? 'Servicio' : 'Producto', variante: it.variante || '', cantidad: Math.max(1, num(it.cantidad)), precio: num(it.precio), ...(num(it.m2) ? { m2: num(it.m2) } : {}) }; });
-      pedidos.push({ id: d.id, origen: 'wayshop', ...(x.servicio ? { servicio: true } : {}), estado: await estadoConsulta(d.id, x), creadoEn: x.creadoEn, publicacion: x.publicacion, titulo: p ? tituloPub({ id: x.publicacion, ...p }) : '',
-        items, total: items.reduce((n, it) => n + it.cantidad * it.precio, 0), comprador: comp ? tarjeta(comp, v.lugar) : null });
+      pedidos.push({ id: d.id, origen: 'wayshop', ...(x.servicio ? { servicio: true, turno: turnoPublico(x.turno), presupuesto: presupuestoPublico(x.presupuesto) } : {}), ...(x.entrega ? { entrega: x.entrega, pago: x.pago || '', envio: num(x.envio) } : {}), estado: await estadoConsulta(d.id, x), creadoEn: x.creadoEn, publicacion: x.publicacion, titulo: p ? tituloPub({ id: x.publicacion, ...p }) : '',
+        items, total: x.servicio ? totalServicio(x, items) : items.reduce((n, it) => n + it.cantidad * it.precio, 0), comprador: comp ? tarjeta(comp, v.lugar) : null });
     }
     const leidos = await bd.leerVarios(rw.map(d => rutaPedidoRW(d.datos)));
     for (let i = 0; i < rw.length; i++) {
       const d = rw[i], x = d.datos, comp = x.clientePerfil ? await perfilPorId(x.clientePerfil) : null, est = await estadoPedidoRW(d.id, x, leidos[i]);
-      pedidos.push({ id: 'r_' + d.id, origen: 'rw', estado: est, creadoEn: x.creadoEn, numero: x.numero || null, titulo: x.combo || '', items: (x.items || []).map(it => ({ nombre: it.nombre, variante: it.detalle || '', cantidad: num(it.cantidad) || 1, precio: num(it.precio) })),
+      pedidos.push({ id: 'r_' + d.id, origen: 'rw', estado: est, entrega: x.entrega || '', paso: x.paso || '', creadoEn: x.creadoEn, numero: x.numero || null, titulo: x.combo || '', items: (x.items || []).map(it => ({ nombre: it.nombre, variante: it.detalle || '', cantidad: num(it.cantidad) || 1, precio: num(it.precio) })),
         total: num(x.total), comprador: comp ? tarjeta(comp, v.lugar) : { id: '', nombre: x.clienteNombre || 'Cliente' } });
     }
     pedidos.sort((a, b) => num(b.creadoEn) - num(a.creadoEn));
@@ -3091,27 +3117,33 @@ function crearApp(deps) {
     const d = /^\d{13}[a-z0-9]{6}$/.test(id) ? await bd.leer('consultasRed/' + id) : null;
     if (!d || d.vendedorUid !== v.s.uid) falla(404, 'No encontramos este pedido');
     const ahora = await estadoConsulta(id, d);
-    if ((d.servicio ? ['preparando', 'enviado'] : ['confirmado', 'terminado']).includes(nuevo)) falla(400, d.servicio ? 'Elegí Confirmado, Trabajo terminado o Descartar' : 'Elegí Preparando, Enviado o Descartar');
-    const permitido = { preparando: ['pendiente'], enviado: ['pendiente', 'preparando'], confirmado: ['pendiente'], terminado: ['pendiente', 'confirmado'], descartado: ['pendiente', 'preparando', 'enviado', 'confirmado'] }[nuevo];
+    if ((d.servicio ? ['preparando', 'enviado', 'listo', 'terminado'] : ['confirmado', 'terminado']).includes(nuevo)) falla(400, d.servicio ? 'Elegí Confirmar o Descartar. El trabajo terminado lo confirma tu cliente.' : 'Elegí Preparando, Enviado o Descartar');
+    if (nuevo === 'listo' && d.entrega !== 'retiro') falla(400, 'Elegí Preparando, Enviado o Descartar');
+    if (nuevo === 'enviado' && d.entrega === 'retiro') falla(400, 'Este pedido lo retira tu cliente: elegí «Listo para retirar»');
+    const permitido = { preparando: ['pendiente'], enviado: ['pendiente', 'preparando'], listo: ['pendiente', 'preparando'], confirmado: ['pendiente'], terminado: ['pendiente', 'confirmado'], descartado: ['pendiente', 'preparando', 'enviado', 'listo', 'confirmado'] }[nuevo];
     if (ahora === nuevo) return { estado: nuevo };
     if (!permitido.includes(ahora)) falla(409, ahora === 'anterior' ? 'Este pedido es anterior al panel de pedidos' : 'Este pedido ya no se puede cambiar');
     await bd.guardar('consultasRed/' + id, { estado: nuevo, [nuevo + 'En']: Date.now() });
     const pub = await pubPorId(d.publicacion);
-    const AVISO = { preparando: 'compra_preparando', enviado: 'compra_enviada', confirmado: 'compra_confirmada', terminado: 'compra_terminada' };
+    const AVISO = { preparando: 'compra_preparando', enviado: 'compra_enviada', listo: 'compra_lista', confirmado: 'compra_confirmada', terminado: 'compra_terminada' };
     if (nuevo !== 'descartado' && pub) await avisar(d.comprador, pub.autorId, AVISO[nuevo], { compra: 'w_' + id, pub: pub.id, titulo: tituloPub(pub), globo: true });
+    let delivery = '';
+    if (d.entrega === 'domicilio' && ahora === 'pendiente' && ['preparando', 'enviado'].includes(nuevo)) delivery = await pedidoAlDelivery(v.s.uid, 'wayshop', id, d.comprador, await itemsConsulta(d), (d.items || []).reduce((n, it) => n + num(it.precio) * Math.max(1, num(it.cantidad)), 0) + (d.pago === 'junto' ? num(d.envio) : 0));
+    if (d.entrega === 'domicilio' && nuevo === 'enviado') await enviadoAlDelivery('wayshop', id);
     borrarEstad(v.s.uid);
-    return { estado: nuevo };
+    return { estado: nuevo, ...(delivery ? { delivery } : {}) };
   }
   ruta('POST', '/panel/pedidos/:id/aprobar', async ({ req, p }) => cambiarConsulta(await miembro(req), p.id, 'preparando'));
   ruta('POST', '/panel/pedidos/:id/estado', async ({ req, p }) => {
     const v = await miembro(req), b = await cuerpo(req);
-    if (!['preparando', 'enviado', 'confirmado', 'terminado', 'descartado'].includes(b.estado)) falla(400, 'Elegí Preparando, Enviado o Descartar');
+    if (!['preparando', 'enviado', 'listo', 'confirmado', 'terminado', 'descartado'].includes(b.estado)) falla(400, 'Elegí Preparando, Enviado o Descartar');
     return cambiarConsulta(v, p.id, b.estado);
   });
   ruta('POST', '/panel/pedidos-rw/:id/:accion', async ({ req, p }) => {
     const v = await miembro(req), d = /^\d{13}[a-z0-9]{6}$/.test(p.id) ? await bd.leer('pedidosRed/' + p.id) : null;
     if (!d || d.vendedorUid !== v.s.uid || d.estado !== 'enviado') falla(404, 'No encontramos este pedido');
     if (p.accion === 'ir') { if (!d.vendedorVio) await bd.guardar('pedidosRed/' + p.id, { vendedorVio: Date.now() }); return { ok: true }; }
+    if (['preparando', 'enviado', 'listo'].includes(p.accion)) return pasoRW(v, p.id, d, p.accion);
     if (p.accion !== 'aprobe') falla(404, 'Acción desconocida');
     await bd.guardar('pedidosRed/' + p.id, { vendedorAprobo: Date.now(), vendedorVio: d.vendedorVio || Date.now() });
     await avisarAprobadoRW(p.id, { ...d, vendedorAprobo: Date.now() });
@@ -3119,11 +3151,238 @@ function crearApp(deps) {
     return { estado: 'aprobado' };
   });
 
+  const BASE_DELIVERY = env.URL_DELIVERY || 'https://enviosadomicilio.revendeways.shop';
+  const fotoDelivery = f => (typeof f === 'string' && f.startsWith('/fotos/') ? BASE_DELIVERY + f : '');
+  const deliveryPublico = d => (d ? { id: limpio(d.id, 40), nombre: limpio(d.nombre, 80) || 'Delivery', foto: fotoDelivery(d.foto), ciudad: limpio(d.ciudad, 60), vehiculo: limpio(d.vehiculo, 30), bio: limpio(d.bio, 300),
+    horario: [d.turnosTexto, d.horarioTexto].map(x => limpio(x, 80)).filter(Boolean).join(' · '), estrellas: num(d.estrellas), calificaciones: num(d.calificaciones), entregas: num(d.entregas), tiempoMin: num(d.tiempoMin),
+    pendientes: num(d.pendientes), noLlegaron: num(d.noLlegaron), negocios: num(d.negocios), alta: num(d.alta), completo: d.completo !== false } : null);
+  const vinculoDe = g => ({ estado: g.estado, precioViaje: num(g.precioViaje), vence: num(g.vence), delivery: g.deliveryId ? { id: g.deliveryId, nombre: g.deliveryNombre || 'Delivery', foto: g.deliveryFoto || '' } : null });
+  const errorDelivery = e => falla(e && e.sinConexion ? 503 : e && e.status >= 400 && e.status < 500 ? e.status : 502,
+    e && e.sinConexion ? 'Delivery Ways todavía no está conectado. Probá más tarde.' : e && e.status >= 400 && e.status < 500 ? e.message : 'No pudimos conectar con Delivery Ways. Probá de nuevo en un rato.');
+  async function envioDe(uid) {
+    const g = uid ? await bd.leer('deliveryRed/' + uid) : null;
+    return g && ['activo', 'pendiente'].includes(g.estado) && num(g.precioViaje) > 0 ? num(g.precioViaje) : 0;
+  }
+  ruta('GET', '/envio', async ({ req, q }) => {
+    await visitante(req);
+    const pf = await perfilPorId(limpio(q.get('vendedor'), 40));
+    return { precio: pf ? await envioDe(pf.uid) : 0 };
+  });
+  async function negocioDelivery(v) {
+    const uid = v.s.uid, c = v.c, pid = (c && c.perfilId) || (await vinculo(uid)).vendedor || '', pf = pid ? await perfilPorId(pid) : null;
+    const u = c ? null : await usuarioRW(uid), f = c || u || {};
+    const ciudad = limpio(f.ciudad || (pf && pf.ciudad), 60);
+    if (!ciudad) falla(400, 'Completá tu ciudad en tu perfil para buscar delivery', { completarCiudad: true });
+    return { negocioId: uid, negocioUid: uid, negocioNombre: limpio(pf ? `${pf.nombre || ''} ${pf.apellido || ''}` : `${f.nombre || ''} ${f.apellido || ''}`, 80) || 'Negocio de Wayshop',
+      negocioCiudad: ciudad, negocioProvincia: limpio(f.provincia || (pf && pf.provincia), 60), negocioTelefono: String((c ? c.whatsapp : u && (u.whatsappRevendedor || u.telefono)) || ''),
+      negocioDireccion: limpio(f.direccion, 160), ciudadClave: (c && c.ciudadClave) || (pf && pf.ciudadClave) || '' };
+  }
+  ruta('GET', '/delivery/mio', async ({ req }) => {
+    const v = await miembro(req), uid = v.s.uid;
+    let r;
+    try { r = await deps.delivery('/interno/negocio/' + encodeURIComponent(uid)); }
+    catch (e) { const g = await bd.leer('deliveryRed/' + uid); return { vinculo: g && g.estado ? vinculoDe(g) : null, sinConexion: true }; }
+    const x = r && r.vinculo;
+    if (!x) { await bd.borrar('deliveryRed/' + uid); return { vinculo: null }; }
+    const d = x.delivery, g = { ...((await bd.leer('deliveryRed/' + uid)) || {}), estado: x.estado === 'activo' ? 'activo' : 'pendiente', vinculoId: limpio(x.id, 60), precioViaje: num(x.precioViaje), vence: num(x.vence),
+      ...(d ? { deliveryId: limpio(d.id, 40), deliveryNombre: limpio(d.nombre, 80), deliveryFoto: fotoDelivery(d.foto) } : {}) };
+    await bd.guardar('deliveryRed/' + uid, g);
+    return { vinculo: { ...vinculoDe(g), ...(d ? { delivery: deliveryPublico(d) } : {}) } };
+  });
+  ruta('POST', '/delivery/buscar', async ({ req }) => {
+    const v = await miembro(req), n = await negocioDelivery(v);
+    await limitar(v.s.uid, 'buscarDelivery', 60);
+    const r = await deps.delivery('/interno/buscar', { ciudad: n.negocioCiudad, horarios: turnosDeHorario(await horarioDe(v.s.uid)) }).catch(errorDelivery);
+    return { ciudad: n.negocioCiudad, deliverys: (r.deliverys || []).slice(0, 30).map(deliveryPublico) };
+  });
+  ruta('GET', '/delivery/info/:id', async ({ req, p }) => {
+    await miembro(req);
+    if (!/^[\w-]{4,40}$/.test(p.id)) falla(404, 'Ese delivery ya no está disponible');
+    const r = await deps.delivery('/interno/delivery/' + encodeURIComponent(p.id)).catch(errorDelivery);
+    return { delivery: deliveryPublico(r.delivery), calificaciones: (r.calificaciones || []).slice(0, 20).map(c => ({ negocio: limpio(c.negocio, 80), estrellas: num(c.estrellas), texto: limpio(c.texto, 300), creado: num(c.creado) })) };
+  });
+  ruta('POST', '/delivery/contratar', async ({ req }) => {
+    const v = await miembro(req), b = await cuerpo(req), { ciudadClave, ...negocio } = await negocioDelivery(v);
+    const deliveryId = limpio(b.deliveryId, 40), precio = Math.round(num(b.precioViaje));
+    if (!/^[\w-]{4,40}$/.test(deliveryId)) falla(400, 'Elegí un delivery');
+    if (precio < 500 || precio > 100000) falla(400, 'Poné el precio del viaje (entre $500 y $100.000).', { campo: 'precio' });
+    await limitar(v.s.uid, 'contratarDelivery', 20);
+    const f = await deps.delivery('/interno/delivery/' + encodeURIComponent(deliveryId)).catch(errorDelivery), d = f.delivery || {};
+    const r = await deps.delivery('/interno/vinculo', { ...negocio, deliveryId, precioViaje: precio }).catch(errorDelivery);
+    const g = { estado: 'pendiente', vinculoId: limpio(r.vinculoId, 60), precioViaje: precio, vence: num(r.vence), deliveryId, deliveryNombre: limpio(d.nombre, 80), deliveryFoto: fotoDelivery(d.foto), ciudadClave, en: Date.now() };
+    await bd.guardar('deliveryRed/' + v.s.uid, g);
+    const nom = primerNombre(d.nombre);
+    const msg = [`¡Hola${nom ? ' ' + nom : ''}! 👋 Soy ${negocio.negocioNombre}, de Wayshop.`,
+      `Te quiero sumar como delivery de mi negocio en ${negocio.negocioCiudad}, a ${pesosAR(precio)} por viaje.`,
+      `Entrá a tu panel de Delivery Ways para ver la solicitud: ${limpio(r.enlace, 200) || BASE_DELIVERY}`,
+      `Código para aceptarla: ${limpio(r.codigo, 8)}`, '¡Gracias! Cualquier cosa me escribís 🛵'].join('\n');
+    const tel = whatsappAR(r.telefono) || String(r.telefono || '').replace(/\D/g, '');
+    return { vinculo: vinculoDe(g), whatsapp: `https://wa.me/${tel}?text=${encodeURIComponent(msg)}` };
+  });
+  ruta('POST', '/delivery/quitar', async ({ req }) => {
+    const v = await miembro(req);
+    await deps.delivery('/interno/desvincular', { negocioId: v.s.uid }).catch(errorDelivery);
+    await bd.borrar('deliveryRed/' + v.s.uid);
+    return { ok: true };
+  });
+  function claveDeliveryOk(req) {
+    const k = req.headers.get('X-Clave-Delivery') || '', real = env.CLAVE_DELIVERY || '';
+    if (!real) return false;
+    let dif = k.length ^ real.length;
+    for (let i = 0; i < real.length; i++) dif |= real.charCodeAt(i) ^ (k.charCodeAt(i) || 0);
+    return dif === 0;
+  }
+  ruta('POST', '/interno/delivery/vinculo', async ({ req }) => {
+    if (!claveDeliveryOk(req)) falla(401, 'No autorizado');
+    const b = await cuerpo(req), uid = limpio(b.negocioId, 60);
+    if (!/^[\w-]{1,60}$/.test(uid)) falla(400, 'Falta el negocio');
+    const g = await bd.leer('deliveryRed/' + uid);
+    if (!g || (g.vinculoId && b.vinculoId && g.vinculoId !== limpio(b.vinculoId, 60))) return { ok: true };
+    if (b.estado === 'activo') {
+      const nombre = limpio(b.deliveryNombre, 80) || g.deliveryNombre || 'Tu delivery';
+      await bd.guardar('deliveryRed/' + uid, { estado: 'activo', deliveryId: limpio(b.deliveryId, 40) || g.deliveryId || '', deliveryNombre: nombre, en: Date.now() });
+      try { await empujar(uid, { titulo: '🛵 Tu delivery aceptó', texto: `${nombre} ya hace los envíos de tu negocio.`, enlace: '/redsocial#/yo', tag: 'ws-delivery' }); } catch (_) {}
+    } else await bd.borrar('deliveryRed/' + uid);
+    return { ok: true };
+  });
+  ruta('POST', '/interno/delivery/estado', async ({ req }) => {
+    if (!claveDeliveryOk(req)) falla(401, 'No autorizado');
+    const b = await cuerpo(req), ext = limpio(b.externo, 80), estado = b.estado === 'entregado' ? 'entregado' : b.estado === 'en_camino' ? 'en_camino' : '';
+    if (!/^\d{13}[a-z0-9]{6}$/.test(ext) || !estado) return { ok: true };
+    const rw = b.origen === 'rw', ruta2 = (rw ? 'pedidosRed/' : 'consultasRed/') + ext, d = await bd.leer(ruta2);
+    if (!d) return { ok: true };
+    await bd.guardar(ruta2, { deliveryEstado: estado, deliveryEn: Date.now() });
+    const cli = rw ? d.clienteUid : d.comprador;
+    if (estado === 'entregado' && cli) try { await empujar(cli, { titulo: '🛵 Tu pedido llegó', texto: 'El delivery lo marcó como entregado. Confirmá en Mis compras que lo recibiste.', enlace: '/redsocial#/compras', tag: 'ws-entregado-' + ext }); } catch (_) {}
+    return { ok: true };
+  });
+  async function pedidoAlDelivery(uid, origen, externo, clienteUid, items, total) {
+    try {
+      if (!(await bd.leer('deliveryRed/' + uid))) return 'sin';
+      const { c } = await datosClienteRed(clienteUid);
+      if (!c) return 'sin';
+      const r = await deps.delivery('/interno/pedido', { negocioId: uid, origen, externo, total: Math.round(num(total)), preparandoEn: Date.now(),
+        cliente: { nombre: limpio(`${c.nombre || ''} ${c.apellido || ''}`, 80), telefono: String(c.whatsapp || ''), direccion: limpio(c.direccion, 160), referencia: limpio(c.direccionAlternativa, 160), ciudad: limpio(c.ciudad, 60) },
+        items: items.slice(0, 40).map(it => ({ nombre: limpio(it.nombre, 100), cantidad: Math.max(1, num(it.cantidad)) })) });
+      return r.enEspera ? 'espera' : 'avisado';
+    } catch (e) { console.warn('delivery, pedido:', e && e.message); return e && e.datos && (e.datos.sinDelivery || e.datos.otraCiudad) ? 'sin' : 'error'; }
+  }
+  async function enviadoAlDelivery(origen, externo) {
+    try { await deps.delivery('/interno/enviado', { origen, externo }); } catch (e) { if (!(e && e.status === 404)) console.warn('delivery, enviado:', e && e.message); }
+  }
+  async function noLlegoAlDelivery(origen, externo) {
+    try { await deps.delivery('/interno/no-llego', { origen, externo }); } catch (e) { console.warn('delivery, no llegó:', e && e.message); }
+  }
+  async function itemsConsulta(d) {
+    const ids = [...new Set([d.publicacion, ...(d.items || []).map(it => it.pub).filter(Boolean)])];
+    const ps = new Map((await bd.leerVarios(ids.map(x => 'publicaciones/' + x))).map((p, i) => [ids[i], p]));
+    return (d.items || []).map(it => { const pr = ((ps.get(it.pub || d.publicacion) || {}).propios || []).find(y => y.pid === it.pid); return { nombre: (pr ? pr.nombre : 'Producto') + (it.variante ? ` (${it.variante})` : ''), cantidad: Math.max(1, num(it.cantidad)) }; });
+  }
+  async function pasoRW(v, id, d, paso) {
+    const est = await estadoPedidoRW(id, d);
+    if (est !== 'aprobado') falla(409, est === 'entregado' ? 'Este pedido ya fue entregado' : ['recibido', 'contactara'].includes(est) ? 'Primero aprobá el pedido en tu panel de Revende Ways' : 'Este pedido ya no se puede cambiar');
+    const dom = d.entrega !== 'retiro';
+    if (paso === 'listo' && dom) falla(400, 'Este pedido va a domicilio: elegí «Enviado»');
+    if (paso === 'enviado' && !dom) falla(400, 'Este pedido lo retira tu cliente: elegí «Listo para retirar»');
+    const orden = ['', 'preparando', dom ? 'enviado' : 'listo'];
+    if (orden.indexOf(d.paso || '') >= orden.indexOf(paso)) return { estado: 'aprobado', paso: d.paso };
+    await bd.guardar('pedidosRed/' + id, { paso, [paso + 'En']: Date.now() });
+    let delivery = '';
+    if (dom && !d.paso) delivery = await pedidoAlDelivery(v.s.uid, 'rw', id, d.clienteUid, (d.items || []).map(it => ({ nombre: it.nombre + (it.detalle ? ` (${it.detalle})` : ''), cantidad: it.cantidad })), d.total);
+    if (dom && paso === 'enviado') await enviadoAlDelivery('rw', id);
+    if (d.clienteUid) await avisar(d.clienteUid, d.vendedorPerfil, { preparando: 'compra_preparando', enviado: 'compra_enviada', listo: 'compra_lista' }[paso], { compra: 'r_' + id, pub: d.publicacion || '', titulo: d.combo || '', globo: true });
+    borrarEstad(v.s.uid);
+    return { estado: 'aprobado', paso, delivery };
+  }
+
+  const dosCifras = n => String(n).padStart(2, '0');
+  const fechaTurno = t => { const d = horaAR(t); return `el ${DIAS_SEM[d.getUTCDay()]} ${d.getUTCDate()}/${d.getUTCMonth() + 1} a las ${dosCifras(d.getUTCHours())}:${dosCifras(d.getUTCMinutes())}`; };
+  const turnoPublico = tu => (tu && tu.t ? { t: tu.t, estado: tu.estado, cuando: fechaTurno(tu.t) } : null);
+  const presupuestoPublico = x => (x && x.monto ? { monto: x.monto, nota: x.nota || '', estado: x.estado } : null);
+  const totalServicio = (x, items) => (x.presupuesto && x.presupuesto.estado === 'aceptado' ? num(x.presupuesto.monto) : items.reduce((n, it) => n + it.cantidad * it.precio, 0));
+  async function servicioDelVendedor(v, id) {
+    const d = /^\d{13}[a-z0-9]{6}$/.test(id) ? await bd.leer('consultasRed/' + id) : null;
+    if (!d || d.vendedorUid !== v.s.uid || !d.servicio) falla(404, 'No encontramos esta contratación');
+    return d;
+  }
+  async function servicioDelCliente(s, idc) {
+    const m = /^w_(\d{13}[a-z0-9]{6})$/.exec(idc), d = m ? await bd.leer('consultasRed/' + m[1]) : null;
+    if (!d || d.comprador !== s.uid || !d.servicio) falla(404, 'No encontramos esta contratación');
+    return [m[1], d];
+  }
+  ruta('POST', '/panel/pedidos/:id/presupuesto', async ({ req, p }) => {
+    const v = await miembro(req), b = await cuerpo(req), d = await servicioDelVendedor(v, p.id), est = await estadoConsulta(p.id, d);
+    if (!['pendiente', 'confirmado'].includes(est)) falla(409, 'Esta contratación ya no se puede cambiar');
+    if (d.presupuesto && d.presupuesto.estado === 'aceptado') falla(409, 'Tu cliente ya aceptó el presupuesto');
+    const monto = Math.round(num(b.monto));
+    if (!(monto >= 100 && monto <= 100000000)) falla(400, 'Poné el monto del presupuesto', { campo: 'monto' });
+    const nota = limpio(b.nota, 300);
+    await limitar(v.s.uid, 'presupuesto', 60);
+    await bd.guardar('consultasRed/' + p.id, { presupuesto: { monto, nota, estado: 'enviado', en: Date.now() } });
+    const pub = await pubPorId(d.publicacion);
+    if (pub) await avisar(d.comprador, pub.autorId, 'compra_presupuesto', { compra: 'w_' + p.id, pub: pub.id, titulo: tituloPub(pub), monto, globo: true });
+    borrarEstad(v.s.uid);
+    return { presupuesto: { monto, nota, estado: 'enviado' } };
+  });
+  ruta('POST', '/panel/pedidos/:id/turno', async ({ req, p }) => {
+    const v = await miembro(req), b = await cuerpo(req), d = await servicioDelVendedor(v, p.id), est = await estadoConsulta(p.id, d);
+    if (est !== 'confirmado') falla(409, est === 'pendiente' ? 'Primero confirmá la contratación' : 'Esta contratación ya no se puede cambiar');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(b.fecha || '') || !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.hora || '')) falla(400, 'Elegí el día y la hora del turno', { campo: 'fecha' });
+    const t = Date.parse(`${b.fecha}T${b.hora}:00-03:00`);
+    if (!isFinite(t) || t < Date.now() + 30 * MIN) falla(400, 'Elegí un día y una hora de acá en adelante (con al menos media hora de anticipación)', { campo: 'fecha' });
+    if (t > Date.now() + 120 * DIA) falla(400, 'Elegí un día dentro de los próximos 4 meses', { campo: 'fecha' });
+    const h = await horarioDe(v.s.uid);
+    if (h && !h.pendiente && !abiertoAhora(h, t)) falla(400, `Ese horario está fuera de tu disponibilidad horaria (${textoHorario(h)}).`, { campo: 'hora' });
+    await limitar(v.s.uid, 'turno', 60);
+    await bd.guardar('consultasRed/' + p.id, { turno: { t, estado: 'propuesto', en: Date.now() }, recordar: false, rec24: 0, rec30: 0 });
+    const pub = await pubPorId(d.publicacion);
+    if (pub) await avisar(d.comprador, pub.autorId, 'compra_turno', { compra: 'w_' + p.id, pub: pub.id, titulo: tituloPub(pub), cuando: fechaTurno(t), globo: true });
+    return { turno: turnoPublico({ t, estado: 'propuesto' }) };
+  });
+  ruta('POST', '/compras/:id/presupuesto', async ({ req, p }) => {
+    const { s, c } = await cliente(req), b = await cuerpo(req), [id, d] = await servicioDelCliente(s, p.id);
+    if (!d.presupuesto || d.presupuesto.estado !== 'enviado') falla(409, 'Este presupuesto ya fue respondido');
+    const acepta = b.acepta === true;
+    await bd.guardar('consultasRed/' + id, { presupuesto: { ...d.presupuesto, estado: acepta ? 'aceptado' : 'rechazado', respondido: Date.now() } });
+    await avisar(d.vendedorUid, c.perfilId, acepta ? 'serv_presupuesto_ok' : 'serv_presupuesto_no', { compra: p.id, monto: d.presupuesto.monto, servicio: true });
+    borrarEstad(d.vendedorUid);
+    return { presupuesto: presupuestoPublico({ ...d.presupuesto, estado: acepta ? 'aceptado' : 'rechazado' }) };
+  });
+  ruta('POST', '/compras/:id/turno', async ({ req, p }) => {
+    const { s, c } = await cliente(req), b = await cuerpo(req), [id, d] = await servicioDelCliente(s, p.id);
+    if (!d.turno || d.turno.estado !== 'propuesto') falla(409, 'Este turno ya fue respondido');
+    const acepta = b.acepta === true, tu = { ...d.turno, estado: acepta ? 'aceptado' : 'rechazado', respondido: Date.now() };
+    await bd.guardar('consultasRed/' + id, { turno: tu, recordar: acepta });
+    await avisar(d.vendedorUid, c.perfilId, acepta ? 'serv_turno_ok' : 'serv_turno_no', { compra: p.id, cuando: fechaTurno(d.turno.t), servicio: true });
+    return { turno: turnoPublico(tu) };
+  });
+  async function recordarTurnos() {
+    const l = await bd.consultar('consultasRed', { donde: { recordar: true }, limite: 300 }), ahora = Date.now();
+    let n = 0;
+    for (const x of l) {
+      const d = x.datos, tu = d.turno || {};
+      if (tu.estado !== 'aceptado' || FINALES.includes(d.estado) || !tu.t) { await bd.guardar('consultasRed/' + x.id, { recordar: false }); continue; }
+      const pub = await pubPorId(d.publicacion), cuando = fechaTurno(tu.t), cambios = {};
+      const dos = async (cual, clave) => {
+        const extra = { compra: 'w_' + x.id, pub: d.publicacion, titulo: pub ? tituloPub(pub) : '', cuando, servicio: true };
+        if (pub) await avisar(d.comprador, pub.autorId, 'compra_turno_' + cual, { ...extra, globo: true }, x.id + clave);
+        if (d.compradorPerfil) await avisar(d.vendedorUid, d.compradorPerfil, 'serv_turno_' + cual, extra, x.id + clave);
+        n++;
+      };
+      if (!d.rec24 && ahora >= tu.t - DIA && ahora < tu.t - 60 * MIN) { cambios.rec24 = ahora; await dos('manana', '_24'); }
+      if (!d.rec30 && ahora >= tu.t - 30 * MIN && ahora < tu.t + 15 * MIN) { cambios.rec30 = ahora; await dos('30', '_30'); }
+      if (ahora >= tu.t + 15 * MIN || cambios.rec30 || d.rec30) cambios.recordar = false;
+      if (Object.keys(cambios).length) await bd.guardar('consultasRed/' + x.id, cambios);
+    }
+    return n;
+  }
+  const recordarTurnosSeguido = () => memo.usar('recTurnos', MIN, () => recordarTurnos().catch(e => { console.warn('recordatorios:', e && e.message); return 0; }));
+
   const FINALES = ['entregado', 'descartado', 'anulado', 'no_llego', 'cancelado', 'rechazado', 'sin_confirmar', 'anterior'];
-  const ACCIONES_COMPRA = ['compra_preparando', 'compra_enviada', 'compra_aprobada', 'compra_confirmada', 'compra_terminada'];
+  const ACCIONES_COMPRA = ['compra_preparando', 'compra_enviada', 'compra_lista', 'compra_aprobada', 'compra_confirmada', 'compra_terminada', 'compra_presupuesto', 'compra_turno', 'compra_turno_manana', 'compra_turno_30'];
   async function estadoConsulta(id, x) {
     let e = x.estado === 'aprobado' ? 'preparando' : x.estado;
-    if (!['pendiente', 'preparando', 'enviado', 'confirmado', 'terminado', 'entregado', 'descartado', 'anulado', 'no_llego'].includes(e)) return 'anterior';
+    if (!['pendiente', 'preparando', 'enviado', 'listo', 'confirmado', 'terminado', 'entregado', 'descartado', 'anulado', 'no_llego'].includes(e)) return 'anterior';
     if (e === 'pendiente' && Date.now() - num(x.creadoEn) > 7 * DIA) { e = 'anulado'; await bd.guardar('consultasRed/' + id, { estado: 'anulado', anuladoEn: Date.now() }); }
     return e;
   }
@@ -3166,18 +3425,19 @@ function crearApp(deps) {
     for (const d of cs) {
       const x = d.datos, p = pubs.get(x.publicacion), vend = p ? await perfilPorId(p.autorId) : null;
       const items = (x.items || []).map(it => { const pr = (((it.pub ? pubs.get(it.pub) : p) || {}).propios || []).find(y => y.pid === it.pid); return { nombre: pr ? pr.nombre : x.servicio ? 'Servicio' : 'Producto', imagen: pr ? (pr.fotos || [])[0] || '' : '', detalle: [it.variante, num(it.m2) ? `${String(num(it.m2)).replace('.', ',')} m²` : ''].filter(Boolean).join(' · '), cantidad: Math.max(1, num(it.cantidad)), precio: num(it.precio) }; });
-      l.push({ id: 'w_' + d.id, origen: 'wayshop', ...(x.servicio ? { servicio: true } : {}), estado: await estadoConsulta(d.id, x), creadoEn: x.creadoEn, vendedor: vend ? tarjeta(vend) : null, items, total: items.reduce((n, it) => n + it.cantidad * it.precio, 0), publicacion: x.publicacion });
+      l.push({ id: 'w_' + d.id, origen: 'wayshop', ...(x.servicio ? { servicio: true, turno: turnoPublico(x.turno), presupuesto: presupuestoPublico(x.presupuesto) } : {}), ...(x.entrega ? { entrega: x.entrega, pago: x.pago || '', envio: num(x.envio) } : {}), estado: await estadoConsulta(d.id, x), creadoEn: x.creadoEn, vendedor: vend ? tarjeta(vend) : null, items, total: x.servicio ? totalServicio(x, items) : items.reduce((n, it) => n + it.cantidad * it.precio, 0), publicacion: x.publicacion });
     }
     for (let i = 0; i < rw.length; i++) {
       const d = rw[i], x = d.datos, vend = await perfilPorId(x.vendedorPerfil), est = await estadoPedidoRW(d.id, x, leidos[i]);
       if (est === 'aprobado') await avisarAprobadoRW(d.id, x);
-      l.push({ id: 'r_' + d.id, origen: 'rw', estado: est, creadoEn: x.creadoEn, numero: x.numero || null, vendedor: vend ? tarjeta(vend) : null, items: x.items || [], total: num(x.total), entrega: x.entrega, calificado: x.calificado || 0, publicacion: x.publicacion || '' });
+      l.push({ id: 'r_' + d.id, origen: 'rw', estado: est === 'aprobado' && ['preparando', 'enviado', 'listo'].includes(x.paso) ? x.paso : est, creadoEn: x.creadoEn, numero: x.numero || null, vendedor: vend ? tarjeta(vend) : null, items: x.items || [], total: num(x.total), entrega: x.entrega, calificado: x.calificado || 0, publicacion: x.publicacion || '' });
     }
     return l.sort((a, b) => num(b.creadoEn) - num(a.creadoEn));
   }
   const MEDIA_HORA = 30 * 60 * 1000;
   const INICIO_CIRCUITO = Date.UTC(2026, 11, 30, 3);
-  const porConfirmar = l => l.filter(x => !FINALES.includes(x.estado) && (!x.servicio || x.estado === 'terminado') && num(x.creadoEn) >= INICIO_CIRCUITO && Date.now() - num(x.creadoEn) >= MEDIA_HORA);
+  const turnoPasado = x => !!(x.turno && x.turno.estado === 'aceptado' && Date.now() >= num(x.turno.t) + MEDIA_HORA);
+  const porConfirmar = l => l.filter(x => !FINALES.includes(x.estado) && (!x.servicio || x.estado === 'terminado' || (x.estado === 'confirmado' && turnoPasado(x))) && num(x.creadoEn) >= INICIO_CIRCUITO && Date.now() - num(x.creadoEn) >= MEDIA_HORA);
   async function sinComprasSinConfirmar(uid) {
     const p = porConfirmar(await comprasDe(uid));
     if (p.length) falla(409, 'Antes de comprar de nuevo, contanos si recibiste tu compra.', { confirmarCompras: true });
@@ -3194,6 +3454,7 @@ function crearApp(deps) {
     if (!d || (m[1] === 'w' ? d.comprador : d.clienteUid) !== s.uid) falla(404, 'No encontramos esta compra');
     const est = m[1] === 'w' ? await estadoConsulta(m[2], d) : (d.estado === 'enviado' ? await estadoPedidoRW(m[2], d) : 'anterior');
     if (FINALES.includes(est)) return { estado: est };
+    if (p.accion === 'recibido' && m[1] === 'w' && d.servicio && !['confirmado', 'terminado'].includes(est)) falla(409, 'Podés confirmar el trabajo cuando tu prestador confirme la contratación');
     memo.borrar('pc:' + s.uid);
     const vendPerfil = m[1] === 'w' ? ((await pubPorId(d.publicacion)) || {}).autorId : d.vendedorPerfil;
     if (p.accion === 'recibido') {
@@ -3204,6 +3465,7 @@ function crearApp(deps) {
       return { estado: 'entregado' };
     }
     await bd.guardar(`${col}/${m[2]}`, m[1] === 'w' ? { estado: 'no_llego', noLlego: Date.now() } : { noLlego: Date.now() });
+    if (m[1] === 'w' ? d.entrega === 'domicilio' : d.paso && d.entrega !== 'retiro') await noLlegoAlDelivery(m[1] === 'w' ? 'wayshop' : 'rw', m[2]);
     if (vendPerfil) await avisar(d.vendedorUid, c.perfilId, 'compra_no_llego', { compra: p.id, ...(d.servicio ? { servicio: true } : {}) });
     borrarEstad(d.vendedorUid);
     return { estado: 'no_llego' };
@@ -3272,7 +3534,7 @@ function crearApp(deps) {
       return { dias, desde, ventas, interacciones, topPubs, guardados, revende };
     });
   });
-  return { atender, vistaPrevia };
+  return { atender, vistaPrevia, recordarTurnos };
 }
 
 function bdMemoria(inicial = {}, alCambiar = datos => datos) {
@@ -3415,9 +3677,18 @@ function dependencias(env, catalogo) {
     return ligas[w] ? ligas[w].fetch(r) : fetch(r);
   };
   const credencial = env.CLAVE_PRECIOS ? { headers: { 'X-Servicio-Key': env.CLAVE_PRECIOS } } : {};
+  const delivery = async (camino, datos) => {
+    if (!env.CLAVE_DELIVERY) throw Object.assign(new Error('Delivery Ways todavía no está conectado'), { sinConexion: true });
+    const r = new Request((env.URL_DELIVERY || 'https://enviosadomicilio.revendeways.shop') + camino, { method: datos === undefined ? 'GET' : 'POST', signal: AbortSignal.timeout(10000),
+      headers: { 'Content-Type': 'application/json', 'X-Clave-Delivery': env.CLAVE_DELIVERY }, ...(datos === undefined ? {} : { body: JSON.stringify(datos) }) });
+    const res = env.SERVICIO_DELIVERY ? await env.SERVICIO_DELIVERY.fetch(r) : await fetch(r);
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(d.error || 'Delivery Ways respondió ' + res.status), { status: res.status, datos: d });
+    return d;
+  };
   const leer = async (w, c) => { const r = await llamar(w, c, credencial); if (!r.ok) throw new Error(`${w}${c} respondió ${r.status}`); return r.json(); };
   return {
-    env, bd: bdFirestore(env), verificarToken: verificadorFirebase(env),
+    env, bd: bdFirestore(env), verificarToken: verificadorFirebase(env), delivery,
     async catalogoBase() {
       const total = c => Object.values(c || {}).reduce((n, l) => n + (Array.isArray(l) ? l.length : 0), 0);
       const COPIA = 'sistema/catalogo-base.json';
@@ -3530,11 +3801,17 @@ export default {
     if (url.pathname === '/api/salud') {
       const firebase = cuentaOk && !!env.FIREBASE_PROJECT_ID && !env.FIREBASE_PROJECT_ID.startsWith('COPIAR');
       let productos = 0; try { productos = Object.values(await dependencias(env, catalogo).catalogoBase()).reduce((n, l) => n + l.length, 0); } catch (_) {}
-      return Response.json({ ok: firebase && !!env.FOTOS && !!env.CLAVE_RED_SOCIAL && productos > 0, servicio: 'red-social', configuracion: { firebase, fotos: !!env.FOTOS, claveRedSocial: !!env.CLAVE_RED_SOCIAL, claveModeracion: !!env.PANEL_ADMIN_KEY, avisosCelular: !!(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY), clavePrecios: !!env.CLAVE_PRECIOS, productosEnCatalogo: productos, paginas: !!env.ASSETS } }, { headers: { 'Cache-Control': 'no-store' } });
+      return Response.json({ ok: firebase && !!env.FOTOS && !!env.CLAVE_RED_SOCIAL && productos > 0, servicio: 'red-social', configuracion: { firebase, fotos: !!env.FOTOS, claveRedSocial: !!env.CLAVE_RED_SOCIAL, claveModeracion: !!env.PANEL_ADMIN_KEY, avisosCelular: !!(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY), delivery: !!env.CLAVE_DELIVERY, clavePrecios: !!env.CLAVE_PRECIOS, productosEnCatalogo: productos, paginas: !!env.ASSETS } }, { headers: { 'Cache-Control': 'no-store' } });
     }
     if (!cuentaOk || !env.FIREBASE_PROJECT_ID || env.FIREBASE_PROJECT_ID.startsWith('COPIAR')) return Response.json({ ok: false, error: 'Falta configurar la conexión con Firebase' }, { status: 503 });
     app = app || crearApp(dependencias(env, catalogo));
     return app.atender(req, p => ctx.waitUntil(p));
+  },
+  async scheduled(evento, env, ctx, catalogo) {
+    let cuentaOk = false; try { cuentaOk = !!JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_KEY).private_key; } catch (_) {}
+    if (!cuentaOk || !env.FIREBASE_PROJECT_ID || env.FIREBASE_PROJECT_ID.startsWith('COPIAR')) return;
+    app = app || crearApp(dependencias(env, catalogo));
+    ctx.waitUntil(app.recordarTurnos().catch(e => console.warn('recordatorios:', e && e.message)));
   },
   _interno: { crearApp, bdMemoria, bdFirestore, dependencias, etiquetasVista, paginaCompartida, whatsappAR, precioVenta, opcionesDe, tokens, parecidas, categoriaDePalabra, configEnlaceRW, enlaceActualizarCombo },
 };
