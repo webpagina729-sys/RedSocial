@@ -832,7 +832,7 @@ function crearApp(deps) {
     respuesta_perfil: (n, x) => ['💬 Te respondieron', `${n} respondió tu comentario${x.texto ? `: «${limpio(x.texto, 60)}»` : ''}`],
     compartio_pub: (n, x) => ['🔁 Compartieron tu publicación', `${n} compartió tu publicación${x.titulo ? ` «${limpio(x.titulo, 60)}»` : ''}`],
     compartio_tienda: (n, x) => ['🔁 Compartieron tu tienda', `${n} compartió tu tienda${x.tiendaNombre ? ` «${limpio(x.tiendaNombre, 40)}»` : ''}`],
-    plan_prueba: n => ['🎉 Primera venta confirmada', `${n} confirmó que recibió su pedido. Ya podés activar tus 30 días gratis del Plan Pro.`],
+    plan_prueba: n => ['🎉 Primera venta confirmada', `${n} confirmó que recibió su pedido. Ya podés activar tus 30 días gratis del Plan Pago.`],
     compra_presupuesto: (n, x) => ['🧾 Te mandaron un presupuesto', `${n} te pasó un presupuesto de ${pesosAR(x.monto)}. Entrá para aceptarlo.`],
     compra_turno: (n, x) => ['📅 Te propusieron un turno', `${n} te propone ${x.cuando}. Entrá para aceptarlo.`],
     compra_turno_manana: (n, x) => ['⏰ Recordatorio de tu turno', `Tenés turno con ${n} ${x.cuando}.`],
@@ -3165,7 +3165,8 @@ function crearApp(deps) {
     const [cs, ps] = await Promise.all([bd.consultar('consultasRed', { donde: { vendedorUid: uid, estado: 'entregado' }, limite: 1 }), bd.consultar('pedidosRed', { donde: { vendedorUid: uid, entregaMarcadaPor: 'cliente' }, limite: 1 })]);
     const ahora = Date.now();
     p = { creadoEn: ahora, ...(pfs.some(tieneEstetica) ? { graciaHasta: ahora + GRACIA_DIAS * DIA, avisar: true } : {}), ...(cs.length || ps.length ? { primeraVenta: ahora } : {}) };
-    if (!(await bd.crear('planesRed/' + uid, p))) p = (await bd.leer('planesRed/' + uid)) || p;
+    if (!(await bd.crear('planesRed/' + uid, p))) return (await bd.leer('planesRed/' + uid)) || p;
+    if (p.graciaHasta) try { await empujar(uid, { titulo: '🎨 Tenés 30 días de gracia', texto: 'Tu Estética se sigue viendo 30 días. Con el Plan Pago la mantenés: tu marca, tus colores y tu portada.', enlace: '/redsocial#/panel/plan', tag: 'ws-plan' }); } catch (_) {}
     return p;
   }
   function estadoPlan(p, ahora = Date.now()) {
@@ -3189,6 +3190,8 @@ function crearApp(deps) {
     const v = await miembro(req), p = await planDe(v.s.uid);
     if (!p.primeraVenta) falla(409, 'Hacé tu primera venta en Wayshop y se habilitan tus 30 días gratis sin cargar tus datos de tarjeta');
     if (p.pruebaHasta) falla(409, 'Ya usaste tus 30 días gratis');
+    const tel = await whatsappDeCuenta(v.s.uid);
+    if (tel && !(await bd.crear('pruebasRed/' + tel, { uid: v.s.uid, creadoEn: Date.now() }))) { const ya = await bd.leer('pruebasRed/' + tel); if (ya && ya.uid !== v.s.uid) falla(409, 'Ya se usaron los 30 días gratis con este número de WhatsApp'); }
     await guardarPlan(v.s.uid, { pruebaHasta: Date.now() + PRUEBA_DIAS * DIA, avisar: true });
     return { plan: planPublico(await planDe(v.s.uid)) };
   });
@@ -3202,13 +3205,13 @@ function crearApp(deps) {
     if (b.tipo === 'mensual') {
       const email = String(b.email || v.s.email || '').trim().toLowerCase();
       if (!/^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(email)) falla(400, 'Escribí el correo de tu cuenta de Mercado Pago', { campo: 'email' });
-      const r = await deps.mp('POST', '/preapproval', { reason: 'Wayshop Plan Pro mensual', external_reference: 'ws_mensual_' + v.s.uid, payer_email: email, back_url: volver, status: 'pending',
+      const r = await deps.mp('POST', '/preapproval', { reason: 'Wayshop Plan Pago mensual', external_reference: 'ws_mensual_' + v.s.uid, payer_email: email, back_url: volver, status: 'pending',
         auto_recurring: { frequency: 1, frequency_type: 'months', transaction_amount: PLAN_MENSUAL, currency_id: 'ARS' } }).catch(errorMP);
       await guardarPlan(v.s.uid, { preapproval: limpio(r.id, 80), debito: 'pendiente' });
       await bd.guardar('pagosMPRed/pre_' + limpio(r.id, 80), { uid: v.s.uid, creadoEn: Date.now() });
       return { url: r.init_point };
     }
-    const r = await deps.mp('POST', '/checkout/preferences', { items: [{ id: 'plan_anual', title: 'Wayshop Plan Pro anual', quantity: 1, unit_price: PLAN_ANUAL, currency_id: 'ARS' }],
+    const r = await deps.mp('POST', '/checkout/preferences', { items: [{ id: 'plan_anual', title: 'Wayshop Plan Pago anual', quantity: 1, unit_price: PLAN_ANUAL, currency_id: 'ARS' }],
       external_reference: 'ws_anual_' + v.s.uid, back_urls: { success: volver, pending: volver, failure: volver }, auto_return: 'approved',
       notification_url: `${new URL(req.url).origin}/api/pagos/mp`, ...(v.s.email ? { payer: { email: v.s.email } } : {}) }).catch(errorMP);
     return { url: r.init_point };
@@ -3241,12 +3244,13 @@ function crearApp(deps) {
     if (!dataId || !(await firmaMPOk(req, dataId))) falla(401, 'Firma inválida');
     if (tipo === 'payment') {
       const pago = await deps.mp('GET', '/v1/payments/' + encodeURIComponent(dataId));
+      if (['refunded', 'charged_back', 'cancelled'].includes(pago.status)) { await revertirPago(String(pago.id)); return { ok: true }; }
       const uid = uidDeReferencia(pago.external_reference, 'anual');
-      if (!uid || pago.status !== 'approved' || Math.round(num(pago.transaction_amount)) < PLAN_ANUAL) return { ok: true };
-      if (!(await bd.crear('pagosMPRed/pay_' + limpio(String(pago.id), 80), { uid, tipo: 'anual', monto: num(pago.transaction_amount), creadoEn: Date.now() }))) return { ok: true };
+      if (!uid || pago.status !== 'approved' || pago.currency_id !== 'ARS' || Math.round(num(pago.transaction_amount)) < PLAN_ANUAL) return { ok: true };
       const p = await planDe(uid), desde = Math.max(Date.now(), num(p.activoHasta), num(p.pruebaHasta));
+      if (!(await bd.crear('pagosMPRed/pay_' + limpio(String(pago.id), 80), { uid, tipo: 'anual', dias: 365, base: desde, antes: num(p.activoHasta), monto: num(pago.transaction_amount), creadoEn: Date.now() }))) { console.warn('plan: aviso repetido del pago', pago.id); return { ok: true }; }
       await guardarPlan(uid, { tipo: 'anual', activoHasta: desde + 365 * DIA, ultimoPago: Date.now(), avisar: true });
-      try { await empujar(uid, { titulo: '✅ Tu Plan Pro está activo', texto: 'Pagaste el año completo. Tu Estética ya se ve en tu catálogo.', enlace: '/redsocial#/panel', tag: 'ws-plan' }); } catch (_) {}
+      try { await empujar(uid, { titulo: '✅ Tu Plan Pago está activo', texto: 'Pagaste el año completo. Tu Estética ya se ve en tu catálogo.', enlace: '/redsocial#/panel', tag: 'ws-plan' }); } catch (_) {}
       return { ok: true };
     }
     if (tipo === 'subscription_preapproval' || tipo === 'preapproval') {
@@ -3254,32 +3258,59 @@ function crearApp(deps) {
       const uid = uidDeReferencia(pre.external_reference, 'mensual'); if (!uid) return { ok: true };
       const p = await planDe(uid);
       if (p.preapproval && p.preapproval !== String(pre.id)) return { ok: true };
+      const ar = pre.auto_recurring || {};
+      if (Math.round(num(ar.transaction_amount)) !== PLAN_MENSUAL || ar.currency_id !== 'ARS' || num(ar.frequency) !== 1 || ar.frequency_type !== 'months') { console.warn('plan: suscripción con otros datos', pre.id); return { ok: true }; }
       if (pre.status === 'authorized') {
-        await guardarPlan(uid, { preapproval: String(pre.id), debito: 'activo', tipo: 'mensual', ...(num(p.activoHasta) > Date.now() ? {} : { activoHasta: Date.now() + 2 * DIA }) });
-        try { await empujar(uid, { titulo: '✅ Débito automático activado', texto: 'Tu Plan Pro mensual está activo. Tu Estética ya se ve en tu catálogo.', enlace: '/redsocial#/panel', tag: 'ws-plan' }); } catch (_) {}
+        const cortesia = !p.cortesiaUsada && !(num(p.activoHasta) > Date.now());
+        await guardarPlan(uid, { preapproval: String(pre.id), debito: 'activo', tipo: 'mensual', ...(cortesia ? { activoHasta: Date.now() + 2 * DIA, cortesiaUsada: true, cortesiaHasta: Date.now() + 2 * DIA } : {}) });
+        try { await empujar(uid, { titulo: '✅ Débito automático activado', texto: 'Tu Plan Pago mensual está activo. Tu Estética ya se ve en tu catálogo.', enlace: '/redsocial#/panel', tag: 'ws-plan' }); } catch (_) {}
       } else if (['cancelled', 'paused'].includes(pre.status)) await guardarPlan(uid, { debito: pre.status === 'paused' ? 'pausado' : 'cancelado' });
       return { ok: true };
     }
     if (tipo === 'subscription_authorized_payment' || tipo === 'authorized_payment') {
       const ap = await deps.mp('GET', '/authorized_payments/' + encodeURIComponent(dataId));
       const reg = await bd.leer('pagosMPRed/pre_' + limpio(String(ap.preapproval_id || ''), 80)); if (!reg) return { ok: true };
-      const aprobado = ap.payment && ap.payment.status === 'approved';
+      const pst = (ap.payment && ap.payment.status) || '';
+      if (['refunded', 'charged_back', 'cancelled'].includes(pst)) { await revertirPago(String(ap.payment.id)); return { ok: true }; }
+      const aprobado = pst === 'approved' && Math.round(num(ap.transaction_amount)) >= PLAN_MENSUAL && (!ap.currency_id || ap.currency_id === 'ARS');
       if (aprobado) {
-        if (!(await bd.crear('pagosMPRed/ap_' + limpio(String(ap.id), 80), { uid: reg.uid, tipo: 'mensual', monto: num(ap.transaction_amount), creadoEn: Date.now() }))) return { ok: true };
-        const p = await planDe(reg.uid), base = Math.max(Date.now(), num(p.activoHasta) - 2 * DIA > Date.now() ? num(p.activoHasta) : Date.now());
-        await guardarPlan(reg.uid, { tipo: 'mensual', debito: 'activo', activoHasta: mesMas(base) + DIA, ultimoPago: Date.now(), avisar: true });
+        if (!(await bd.crear('pagosMPRed/ap_' + limpio(String(ap.id), 80), { uid: reg.uid, tipo: 'mensual', monto: num(ap.transaction_amount), creadoEn: Date.now() }))) { console.warn('plan: aviso repetido del cobro', ap.id); return { ok: true }; }
+        const p = await planDe(reg.uid);
+        const pagado = num(p.activoHasta) > Date.now() && !(num(p.cortesiaHasta) && num(p.activoHasta) <= num(p.cortesiaHasta)) ? num(p.activoHasta) : Date.now();
+        const hasta = mesMas(pagado) + DIA;
+        await bd.guardar('pagosMPRed/pay_' + limpio(String(ap.payment.id), 80), { uid: reg.uid, tipo: 'mensual', dias: Math.round((hasta - pagado) / DIA), base: pagado, antes: pagado > Date.now() ? pagado : 0, creadoEn: Date.now() });
+        await guardarPlan(reg.uid, { tipo: 'mensual', debito: 'activo', activoHasta: hasta, cortesiaHasta: 0, ultimoPago: Date.now(), avisar: true });
       } else if (['rejected', 'cancelled'].includes((ap.payment && ap.payment.status) || ap.status)) {
         if (await bd.crear('pagosMPRed/apx_' + limpio(String(ap.id), 80), { uid: reg.uid, creadoEn: Date.now() }))
-          try { await empujar(reg.uid, { titulo: '⚠️ No pudimos cobrar tu Plan Pro', texto: 'Revisá la tarjeta en Mercado Pago para que tu Estética siga visible.', enlace: '/redsocial#/panel', tag: 'ws-plan' }); } catch (_) {}
+          try { await empujar(reg.uid, { titulo: '⚠️ No pudimos cobrar tu Plan Pago', texto: 'Revisá la tarjeta en Mercado Pago para que tu Estética siga visible.', enlace: '/redsocial#/panel', tag: 'ws-plan' }); } catch (_) {}
       }
       return { ok: true };
     }
     return { ok: true };
   });
-  async function primeraVenta(uid, clientePerfil) {
-    if (!uid) return;
+  async function revertirPago(idPago) {
+    const k = 'pagosMPRed/pay_' + limpio(idPago, 80), reg = await bd.leer(k);
+    if (!reg || reg.revertido) return;
+    await bd.guardar(k, { revertido: Date.now() });
+    const p = await planDe(reg.uid);
+    let hasta = num(p.activoHasta) - num(reg.dias) * DIA;
+    if (hasta <= num(reg.base) + 1000) hasta = num(reg.antes);
+    await guardarPlan(reg.uid, { activoHasta: Math.max(0, hasta) });
+    try { await empujar(reg.uid, { titulo: '⚠️ Se devolvió un pago del Plan Pago', texto: 'Mercado Pago nos avisó una devolución o un desconocimiento del pago: se descontaron esos días de tu plan.', enlace: '/redsocial#/panel/plan', tag: 'ws-plan' }); } catch (_) {}
+  }
+  async function whatsappDeCuenta(uid) {
+    const c = await bd.leer('usuarioswayshop/' + uid), u = c && c.whatsapp ? null : await usuarioRW(uid);
+    const crudo = String((c && c.whatsapp) || (u && (u.whatsappRevendedor || u.telefono)) || ''), t = whatsappAR(crudo) || crudo.replace(/\D/g, '');
+    return t.length >= 8 ? t : '';
+  }
+  async function primeraVenta(uid, clientePerfil, compradorUid) {
+    if (!uid || !compradorUid || compradorUid === uid) return;
     const p = await planDe(uid);
     if (p.primeraVenta) return;
+    const comp = await bd.leer('usuarioswayshop/' + compradorUid);
+    if (!comp || Date.now() - num(comp.creadoEn) < 3 * DIA) return;
+    const [tv, tc] = await Promise.all([whatsappDeCuenta(uid), whatsappDeCuenta(compradorUid)]);
+    if (tv && tc && tv === tc) return;
     await guardarPlan(uid, { primeraVenta: Date.now() });
     await avisar(uid, clientePerfil, 'plan_prueba', {}, uid);
   }
@@ -3291,8 +3322,8 @@ function crearApp(deps) {
       if (!hasta) { if (!['activo'].includes(est)) await bd.guardar('planesRed/' + d.id, { avisar: false }); continue; }
       if (ahora < hasta - 3 * DIA) continue;
       if (!(await bd.crear(`avisosRed/plan3_${d.id}_${hasta}`, { creadoEn: ahora }))) continue;
-      const que = est === 'prueba' ? 'tu prueba gratis' : est === 'gracia' ? 'tu período de gracia' : 'tu Plan Pro anual';
-      try { await empujar(d.id, { titulo: '⏳ Tu Plan Pro vence pronto', texto: `En ${Math.max(1, Math.ceil((hasta - ahora) / DIA))} días termina ${que}. Después tu catálogo vuelve a la estética original de Wayshop.`, enlace: '/redsocial#/panel', tag: 'ws-plan' }); n++; } catch (_) {}
+      const que = est === 'prueba' ? 'tu prueba gratis' : est === 'gracia' ? 'tu período de gracia' : 'tu Plan Pago anual';
+      try { await empujar(d.id, { titulo: '⏳ Tu Plan Pago vence pronto', texto: `En ${Math.max(1, Math.ceil((hasta - ahora) / DIA))} días termina ${que}. Después tu catálogo vuelve a la estética original de Wayshop.`, enlace: '/redsocial#/panel', tag: 'ws-plan' }); n++; } catch (_) {}
     }
     return n;
   }
@@ -3607,7 +3638,7 @@ function crearApp(deps) {
     if (p.accion === 'recibido') {
       await bd.guardar(`${col}/${m[2]}`, m[1] === 'w' ? { estado: 'entregado', entregadoEn: Date.now() } : { entregadoEn: Date.now(), entregaMarcadaPor: 'cliente' });
       if (vendPerfil) await Promise.all([sumarAfinidad(s.uid, vendPerfil, 4), avisar(d.vendedorUid, c.perfilId, 'compra_recibida', { compra: p.id, ...(d.servicio ? { servicio: true } : {}) })]);
-      await primeraVenta(d.vendedorUid, c.perfilId).catch(e => console.warn('plan, primera venta:', e && e.message));
+      await primeraVenta(d.vendedorUid, c.perfilId, s.uid).catch(e => console.warn('plan, primera venta:', e && e.message));
       if (m[1] === 'w' && d.servicio && d.publicacion) { await bd.sumar('publicaciones/' + d.publicacion, { interacciones: 5 * Math.max(1, num(d.peso)) }); memo.borrar('recientes'); memo.borrar('datosVendedores'); memo.borrar('pub:' + d.publicacion); }
       borrarEstad(d.vendedorUid);
       return { estado: 'entregado' };
