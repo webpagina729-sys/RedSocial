@@ -808,6 +808,32 @@ function crearApp(deps) {
     if (!de || de.uid === paraUid) return;
     if (unaVez && !(await bd.crear(`avisosRed/${accion}_${unaVez}_${dePerfil}`, { creadoEn: Date.now() }))) return;
     await bd.guardar('notificacionesRed/' + idReciente(), { uid: paraUid, de: dePerfil, accion, leida: false, creadoEn: Date.now(), ...extra });
+    await avisoAlCelular(paraUid, de, accion, extra);
+  }
+  const PUSH_TEXTO = {
+    megusta_pub: (n, x) => ['❤️ Nuevo me gusta', `A ${n} le gusta tu publicación${x.titulo ? ` «${limpio(x.titulo, 60)}»` : ''}`],
+    megusta_com: (n, x) => ['❤️ Nuevo me gusta', `A ${n} le gusta tu comentario${x.texto ? `: «${limpio(x.texto, 60)}»` : ''}`],
+    megusta_perfil: n => ['❤️ Nuevo me gusta', `A ${n} le gusta tu perfil`],
+    megusta_tienda: (n, x) => ['❤️ Nuevo me gusta', `A ${n} le gusta tu tienda${x.tiendaNombre ? ` «${limpio(x.tiendaNombre, 40)}»` : ''}`],
+    megusta_catalogo: n => ['❤️ Nuevo me gusta', `A ${n} le gusta tu catálogo`],
+    megusta_foto: n => ['❤️ Nuevo me gusta', `A ${n} le gusta tu foto`],
+    comentario: (n, x) => ['💬 Nuevo comentario', `${n} comentó tu publicación${x.texto ? `: «${limpio(x.texto, 60)}»` : ''}`],
+    respuesta: (n, x) => ['💬 Te respondieron', `${n} respondió tu comentario${x.texto ? `: «${limpio(x.texto, 60)}»` : ''}`],
+    comentario_perfil: (n, x) => ['💬 Nuevo comentario', `${n} comentó en tu perfil${x.texto ? `: «${limpio(x.texto, 60)}»` : ''}`],
+    respuesta_perfil: (n, x) => ['💬 Te respondieron', `${n} respondió tu comentario${x.texto ? `: «${limpio(x.texto, 60)}»` : ''}`],
+    compartio_pub: (n, x) => ['🔁 Compartieron tu publicación', `${n} compartió tu publicación${x.titulo ? ` «${limpio(x.titulo, 60)}»` : ''}`],
+    compartio_tienda: (n, x) => ['🔁 Compartieron tu tienda', `${n} compartió tu tienda${x.tiendaNombre ? ` «${limpio(x.tiendaNombre, 40)}»` : ''}`],
+  };
+  const tienePush = uid => memo.usar('tienePush:' + uid, 5 * MIN, async () => (await bd.consultar('pushRed', { donde: { uid }, limite: 1 })).length > 0);
+  async function avisoAlCelular(paraUid, de, accion, extra) {
+    try {
+      const f = PUSH_TEXTO[accion]; if (!f || !(await tienePush(paraUid))) return;
+      const cosa = extra.pub ? 'p' + extra.pub : extra.tienda ? 't' + extra.tienda : extra.objeto ? 'o' + extra.objeto : 'v' + (extra.vendedor || '');
+      if (!(await bd.crear(`avisosRed/push_${paraUid}_${accion}_${cosa}_${Math.floor(Date.now() / (10 * MIN))}`.replace(/[^\w-]/g, '_').slice(0, 300), { creadoEn: Date.now() }))) return;
+      const [titulo, texto] = f(primerNombre(de.nombre) || 'Alguien', extra);
+      const enlace = '/redsocial' + (extra.pub ? '#/publicacion/' + extra.pub : /perfil/.test(accion) || extra.calif ? '#/yo/comentarios' : '#/yo');
+      await Promise.race([empujar(paraUid, { titulo, texto, enlace, tag: 'ws-' + accion + '-' + cosa }), new Promise(r => setTimeout(r, 2500))]);
+    } catch (e) { console.warn('aviso al celular:', e && e.message); }
   }
   async function anularAvisos(paraUid, dePerfil, acciones, coincide, unaVez) {
     if (!paraUid || !dePerfil) return;
@@ -2736,6 +2762,7 @@ function crearApp(deps) {
     if (!endpointValido(b.endpoint) || !k.p256dh || !k.auth) falla(400, 'No se pudieron activar los avisos en este celular');
     await limitar(s.uid, 'push', 20);
     await bd.guardar('pushRed/' + (await idPush(String(b.endpoint))), { uid: s.uid, endpoint: String(b.endpoint), p256dh: limpio(k.p256dh, 200), auth: limpio(k.auth, 100), creadoEn: Date.now() });
+    memo.borrar('tienePush:' + s.uid);
     return { ok: true };
   });
   ruta('DELETE', '/push', async ({ req }) => {
@@ -3503,7 +3530,7 @@ export default {
     if (url.pathname === '/api/salud') {
       const firebase = cuentaOk && !!env.FIREBASE_PROJECT_ID && !env.FIREBASE_PROJECT_ID.startsWith('COPIAR');
       let productos = 0; try { productos = Object.values(await dependencias(env, catalogo).catalogoBase()).reduce((n, l) => n + l.length, 0); } catch (_) {}
-      return Response.json({ ok: firebase && !!env.FOTOS && !!env.CLAVE_RED_SOCIAL && productos > 0, servicio: 'red-social', configuracion: { firebase, fotos: !!env.FOTOS, claveRedSocial: !!env.CLAVE_RED_SOCIAL, claveModeracion: !!env.PANEL_ADMIN_KEY, clavePrecios: !!env.CLAVE_PRECIOS, productosEnCatalogo: productos, paginas: !!env.ASSETS } }, { headers: { 'Cache-Control': 'no-store' } });
+      return Response.json({ ok: firebase && !!env.FOTOS && !!env.CLAVE_RED_SOCIAL && productos > 0, servicio: 'red-social', configuracion: { firebase, fotos: !!env.FOTOS, claveRedSocial: !!env.CLAVE_RED_SOCIAL, claveModeracion: !!env.PANEL_ADMIN_KEY, avisosCelular: !!(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY), clavePrecios: !!env.CLAVE_PRECIOS, productosEnCatalogo: productos, paginas: !!env.ASSETS } }, { headers: { 'Cache-Control': 'no-store' } });
     }
     if (!cuentaOk || !env.FIREBASE_PROJECT_ID || env.FIREBASE_PROJECT_ID.startsWith('COPIAR')) return Response.json({ ok: false, error: 'Falta configurar la conexión con Firebase' }, { status: 503 });
     app = app || crearApp(dependencias(env, catalogo));
