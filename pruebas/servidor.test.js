@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import worker from '../src/redsocial_worker.js';
-import { base, dependenciasDemo, catalogo } from '../src/demo_datos.js';
+import { base, dependenciasDemo, catalogo, simularPagoMP, firmarAvisoMP } from '../src/demo_datos.js';
 const { crearApp, bdMemoria, whatsappAR, parecidas, categoriaDePalabra } = worker._interno;
 
 function armar(cambios = {}, dep = {}) {
@@ -725,6 +725,7 @@ test('inicio para vos, más recientes por distancia y vendedores sugeridos', asy
 });
 test('tiendas ocultas, guardar publicación y estética del catálogo', async () => {
   const x = armar(); await conCliente(x);
+  await x.bd.guardar('planesRed/cli_ana', { creadoEn: Date.now(), tipo: 'anual', activoHasta: Date.now() + 30 * 864e5 });
   let r = await x.api('POST', '/vendedor/tiendas/visibilidad', { uid: 'ven_lucia', body: { tienda: 'perfumes', visible: false } }); assert.equal(r.s, 200, r.error); assert.equal(r.visible, false);
   assert.ok(!(await x.api('GET', '/perfil/vdemolucia01', { uid: 'cli_ana' })).tiendas.some(t => t.id === 'perfumes'));
   assert.ok((await x.api('GET', '/perfil/vdemolucia01', { uid: 'ven_lucia' })).tiendas.find(t => t.id === 'perfumes').oculta);
@@ -1588,11 +1589,11 @@ test('Portada del catálogo: se guarda con la estética, solo fotos propias, y s
   assert.equal(r.s, 200, r.error); assert.equal(r.estetica.portada, FOTO_DEMO);
   r = await x.api('PATCH', `/perfil/${ana}/estetica`, { uid: 'cli_ana', body: { nombre: 'Ana Ropa 2' } });
   assert.equal(r.estetica.portada, FOTO_DEMO);
-  assert.equal((await x.api('GET', `/perfil/${ana}/catalogo`, { uid: 'cli_ana' })).estetica.portada, FOTO_DEMO);
+  assert.equal((await x.api('GET', `/perfil/${ana}/catalogo`, { uid: 'cli_ana' })).esteticaGuardada.portada, FOTO_DEMO);
   r = await x.api('PATCH', `/perfil/${ana}/estetica`, { uid: 'cli_ana', body: { nombre: 'Ana Ropa', portada: 'https://otro.sitio/x.jpg' } });
   assert.equal(r.estetica.portada, undefined);
   r = await x.api('PATCH', `/perfil/${ana}/estetica`, { uid: 'cli_ana', body: { nombre: 'Ana Ropa', portada: '' } });
-  assert.equal((await x.api('GET', `/perfil/${ana}/catalogo`, { uid: 'cli_ana' })).estetica.portada, '');
+  assert.equal((await x.api('GET', `/perfil/${ana}/catalogo`, { uid: 'cli_ana' })).esteticaGuardada.portada, '');
 });
 
 test('Servicios: vista previa con "por m²" y la campanita recibe la marca de servicio', async () => {
@@ -1716,4 +1717,65 @@ test('CORS: la página en wayshop.revendeways.shop puede usar todos los métodos
   assert.equal(r.status, 204);
   const permitidos = r.headers.get('Access-Control-Allow-Methods').split(',').map(s => s.trim());
   for (const m of usados) assert.ok(permitidos.includes(m), 'falta ' + m);
+});
+
+test('Plan Pro: gratis, prueba de 30 días con la primera venta, gracia, pago anual y mensual con Mercado Pago (avisos firmados)', async () => {
+  const enviados = [], x = armar({}, { env: { DEMO: true, PANEL_ADMIN_KEY: 'clave-admin', MP_ACCESS_TOKEN: 'prueba', MP_WEBHOOK_SECRET: 'secreto-mp' }, enviarPush: async (sub, datos) => { enviados.push(datos); return 'ok'; } });
+  const avisoMP = async (a, secreto = 'secreto-mp') => x.app.atender(new Request(`https://red.prueba/api/pagos/mp?data.id=${a.id}&type=${a.type}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await firmarAvisoMP(secreto, a.id)) }, body: JSON.stringify({ type: a.type, data: { id: a.id } }) }), () => {});
+  await conCliente(x); await conCliente(x, 'cli_dos');
+  await x.api('POST', '/push', { uid: 'cli_ana', body: { endpoint: 'https://fcm.googleapis.com/fcm/send/a1', keys: { p256dh: 'BAAA', auth: 'AAAA' } } });
+  let pl = (await x.api('GET', '/plan', { uid: 'cli_ana' })).plan;
+  assert.equal(pl.estado, 'gratis'); assert.equal(pl.prueba.habilitada, false); assert.equal(pl.permite, false); assert.equal(pl.precios.mensual, 7790); assert.equal(pl.precios.anual, 71880); assert.equal(pl.pagosListos, true);
+  assert.match((await x.api('POST', '/plan/prueba', { uid: 'cli_ana' })).error, /primera venta/);
+  const p = await venta(x), mio = p.autor.id;
+  assert.equal((await x.api('PATCH', `/perfil/${mio}/estetica`, { uid: 'cli_ana', body: { nombre: 'Ana Deco', colores: { principal: '#a8d8c8' } } })).s, 200);
+  let cat = await x.api('GET', `/perfil/${mio}/catalogo`, { uid: 'cli_dos' });
+  assert.equal(cat.estetica.nombre, ''); assert.equal(cat.estetica.colores, null); assert.equal(cat.esteticaGuardada, undefined); assert.equal(cat.plan, undefined);
+  const propio = await x.api('GET', `/perfil/${mio}/catalogo`, { uid: 'cli_ana' });
+  assert.equal(propio.esteticaGuardada.nombre, 'Ana Deco'); assert.equal(propio.plan.estado, 'gratis'); assert.equal(propio.estetica.nombre, '');
+  await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid: p.propios[0].pid, variante: 'M' }], entrega: 'retiro' } });
+  const id = (await x.api('GET', '/panel/pedidos', { uid: 'cli_ana' })).pedidos[0].id;
+  assert.equal((await x.api('GET', '/plan', { uid: 'cli_ana' })).plan.prueba.habilitada, false);
+  await x.api('POST', `/compras/w_${id}/recibido`, { uid: 'cli_dos' });
+  pl = (await x.api('GET', '/plan', { uid: 'cli_ana' })).plan;
+  assert.equal(pl.prueba.habilitada, true); assert.equal(pl.estado, 'gratis');
+  assert.ok((await x.api('GET', '/notificaciones', { uid: 'cli_ana' })).notificaciones.some(n => n.accion === 'plan_prueba'));
+  pl = (await x.api('POST', '/plan/prueba', { uid: 'cli_ana' })).plan;
+  assert.equal(pl.estado, 'prueba'); assert.equal(pl.dias, 30); assert.equal(pl.permite, true);
+  assert.match((await x.api('POST', '/plan/prueba', { uid: 'cli_ana' })).error, /Ya usaste/);
+  cat = await x.api('GET', `/perfil/${mio}/catalogo`, { uid: 'cli_dos' });
+  assert.equal(cat.estetica.nombre, 'Ana Deco'); assert.equal(cat.estetica.colores.principal, '#A8D8C8');
+  let r = await x.api('POST', '/plan/pagar', { uid: 'cli_ana', body: { tipo: 'anual' } });
+  assert.match(r.url, /^demo-mp:pref/);
+  const avisos = await simularPagoMP(x.bd, r.url, true);
+  assert.equal((await avisoMP(avisos[0], 'otra-clave')).status, 401);
+  assert.equal((await avisoMP(avisos[0])).status, 200);
+  pl = (await x.api('GET', '/plan', { uid: 'cli_ana' })).plan;
+  assert.equal(pl.estado, 'activo'); assert.equal(pl.tipo, 'anual'); assert.ok(pl.dias >= 394 && pl.dias <= 396, String(pl.dias));
+  const hasta = pl.hasta; await avisoMP(avisos[0]);
+  assert.equal((await x.api('GET', '/plan', { uid: 'cli_ana' })).plan.hasta, hasta);
+  assert.match(enviados.at(-1).titulo, /activo/);
+  r = await x.api('POST', '/plan/pagar', { uid: 'cli_dos', body: { tipo: 'anual' } });
+  for (const a of await simularPagoMP(x.bd, r.url, false)) await avisoMP(a);
+  assert.equal((await x.api('GET', '/plan', { uid: 'cli_dos' })).plan.estado, 'gratis');
+  assert.equal((await x.api('POST', '/plan/pagar', { uid: 'cli_dos', body: { tipo: 'mensual', email: 'no-es-correo' } })).s, 400);
+  r = await x.api('POST', '/plan/pagar', { uid: 'cli_dos', body: { tipo: 'mensual', email: 'Pago.MP@Correo.com' } });
+  assert.match(r.url, /^demo-mp:pre/);
+  const pre = await x.bd.leer('demoMP/' + r.url.slice(8));
+  assert.equal(pre.auto_recurring.transaction_amount, 7790); assert.equal(pre.payer_email, 'pago.mp@correo.com'); assert.equal(pre.external_reference, 'ws_mensual_cli_dos');
+  for (const a of await simularPagoMP(x.bd, r.url, true)) assert.equal((await avisoMP(a)).status, 200);
+  pl = (await x.api('GET', '/plan', { uid: 'cli_dos' })).plan;
+  assert.equal(pl.estado, 'activo'); assert.equal(pl.tipo, 'mensual'); assert.equal(pl.debito, true); assert.ok(pl.dias >= 29 && pl.dias <= 33, String(pl.dias));
+  assert.match((await x.api('POST', '/plan/pagar', { uid: 'cli_dos', body: { tipo: 'anual' } })).error, /débito automático/);
+  pl = (await x.api('POST', '/plan/cancelar', { uid: 'cli_dos' })).plan;
+  assert.equal(pl.debito, false); assert.equal(pl.estado, 'activo');
+  await x.bd.guardar('perfilesPublicos/vdemolucia01', { estetica: { nombre: 'Lucía Calzados', colores: { principal: '#112233' } } });
+  pl = (await x.api('GET', '/plan', { uid: 'ven_lucia' })).plan;
+  assert.equal(pl.estado, 'gracia'); assert.equal(pl.dias, 30);
+  assert.equal((await x.api('GET', '/perfil/vdemolucia01/catalogo', { uid: 'cli_dos' })).estetica.nombre, 'Lucía Calzados');
+  await x.api('POST', '/push', { uid: 'ven_lucia', body: { endpoint: 'https://fcm.googleapis.com/fcm/send/l1', keys: { p256dh: 'BAAA', auth: 'AAAA' } } });
+  await x.bd.guardar('planesRed/ven_lucia', { graciaHasta: Date.now() + 2 * 864e5 });
+  const n0 = enviados.length;
+  assert.ok((await x.app.recordarPlanes()) >= 1); assert.match(enviados.at(-1).texto, /período de gracia/);
+  await x.app.recordarPlanes(); assert.equal(enviados.filter(e => /período de gracia/.test(e.texto)).length, enviados.slice(0, n0).filter(e => /período de gracia/.test(e.texto)).length + 1);
 });
