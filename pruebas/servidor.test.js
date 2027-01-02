@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import worker from '../src/redsocial_worker.js';
-import { base, dependenciasDemo, catalogo, simularPagoMP, firmarAvisoMP } from '../src/demo_datos.js';
+import { base, dependenciasDemo, catalogo, simularPagoMP, firmarAvisoMP, simularDevolucionMP } from '../src/demo_datos.js';
 const { crearApp, bdMemoria, whatsappAR, parecidas, categoriaDePalabra } = worker._interno;
 
 function armar(cambios = {}, dep = {}) {
@@ -1719,7 +1719,7 @@ test('CORS: la página en wayshop.revendeways.shop puede usar todos los métodos
   for (const m of usados) assert.ok(permitidos.includes(m), 'falta ' + m);
 });
 
-test('Plan Pro: gratis, prueba de 30 días con la primera venta, gracia, pago anual y mensual con Mercado Pago (avisos firmados)', async () => {
+test('Plan Pago: gratis, prueba de 30 días con la primera venta, gracia, pago anual y mensual con Mercado Pago (avisos firmados)', async () => {
   const enviados = [], x = armar({}, { env: { DEMO: true, PANEL_ADMIN_KEY: 'clave-admin', MP_ACCESS_TOKEN: 'prueba', MP_WEBHOOK_SECRET: 'secreto-mp' }, enviarPush: async (sub, datos) => { enviados.push(datos); return 'ok'; } });
   const avisoMP = async (a, secreto = 'secreto-mp') => x.app.atender(new Request(`https://red.prueba/api/pagos/mp?data.id=${a.id}&type=${a.type}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await firmarAvisoMP(secreto, a.id)) }, body: JSON.stringify({ type: a.type, data: { id: a.id } }) }), () => {});
   await conCliente(x); await conCliente(x, 'cli_dos');
@@ -1737,6 +1737,16 @@ test('Plan Pro: gratis, prueba de 30 días con la primera venta, gracia, pago an
   const id = (await x.api('GET', '/panel/pedidos', { uid: 'cli_ana' })).pedidos[0].id;
   assert.equal((await x.api('GET', '/plan', { uid: 'cli_ana' })).plan.prueba.habilitada, false);
   await x.api('POST', `/compras/w_${id}/recibido`, { uid: 'cli_dos' });
+  assert.equal((await x.api('GET', '/plan', { uid: 'cli_ana' })).plan.prueba.habilitada, false);
+  await x.bd.guardar('usuarioswayshop/cli_dos', { creadoEn: Date.now() - 10 * 864e5 });
+  await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid: p.propios[0].pid, variante: 'L' }], entrega: 'retiro' } });
+  let id2 = (await x.api('GET', '/panel/pedidos', { uid: 'cli_ana' })).pedidos[0].id;
+  await x.api('POST', `/compras/w_${id2}/recibido`, { uid: 'cli_dos' });
+  assert.equal((await x.api('GET', '/plan', { uid: 'cli_ana' })).plan.prueba.habilitada, false, 'mismo WhatsApp');
+  await x.bd.guardar('usuarioswayshop/cli_dos', { whatsapp: '2915556677' });
+  await x.api('POST', '/consultar', { uid: 'cli_dos', body: { publicacion: p.id, items: [{ pid: p.propios[0].pid, variante: 'S' }], entrega: 'retiro' } });
+  id2 = (await x.api('GET', '/panel/pedidos', { uid: 'cli_ana' })).pedidos[0].id;
+  await x.api('POST', `/compras/w_${id2}/recibido`, { uid: 'cli_dos' });
   pl = (await x.api('GET', '/plan', { uid: 'cli_ana' })).plan;
   assert.equal(pl.prueba.habilitada, true); assert.equal(pl.estado, 'gratis');
   assert.ok((await x.api('GET', '/notificaciones', { uid: 'cli_ana' })).notificaciones.some(n => n.accion === 'plan_prueba'));
@@ -1755,6 +1765,13 @@ test('Plan Pro: gratis, prueba de 30 días con la primera venta, gracia, pago an
   const hasta = pl.hasta; await avisoMP(avisos[0]);
   assert.equal((await x.api('GET', '/plan', { uid: 'cli_ana' })).plan.hasta, hasta);
   assert.match(enviados.at(-1).titulo, /activo/);
+  for (const a of await simularDevolucionMP(x.bd, avisos[0].id)) { await avisoMP(a); await avisoMP(a); }
+  pl = (await x.api('GET', '/plan', { uid: 'cli_ana' })).plan;
+  assert.equal(pl.estado, 'prueba'); assert.match(enviados.at(-1).titulo, /devolvió/);
+  await x.bd.guardar('demoMP/payfalso1', { id: 'payfalso1', status: 'approved', external_reference: 'ws_anual_cli_ana', transaction_amount: 71880, currency_id: 'USD' });
+  await x.bd.guardar('demoMP/payfalso2', { id: 'payfalso2', status: 'approved', external_reference: 'ws_anual_cli_ana', transaction_amount: 100, currency_id: 'ARS' });
+  await avisoMP({ type: 'payment', id: 'payfalso1' }); await avisoMP({ type: 'payment', id: 'payfalso2' });
+  assert.equal((await x.api('GET', '/plan', { uid: 'cli_ana' })).plan.estado, 'prueba');
   r = await x.api('POST', '/plan/pagar', { uid: 'cli_dos', body: { tipo: 'anual' } });
   for (const a of await simularPagoMP(x.bd, r.url, false)) await avisoMP(a);
   assert.equal((await x.api('GET', '/plan', { uid: 'cli_dos' })).plan.estado, 'gratis');
@@ -1763,12 +1780,20 @@ test('Plan Pro: gratis, prueba de 30 días con la primera venta, gracia, pago an
   assert.match(r.url, /^demo-mp:pre/);
   const pre = await x.bd.leer('demoMP/' + r.url.slice(8));
   assert.equal(pre.auto_recurring.transaction_amount, 7790); assert.equal(pre.payer_email, 'pago.mp@correo.com'); assert.equal(pre.external_reference, 'ws_mensual_cli_dos');
-  for (const a of await simularPagoMP(x.bd, r.url, true)) assert.equal((await avisoMP(a)).status, 200);
+  const avisosMes = await simularPagoMP(x.bd, r.url, true);
+  for (const a of avisosMes) assert.equal((await avisoMP(a)).status, 200);
   pl = (await x.api('GET', '/plan', { uid: 'cli_dos' })).plan;
   assert.equal(pl.estado, 'activo'); assert.equal(pl.tipo, 'mensual'); assert.equal(pl.debito, true); assert.ok(pl.dias >= 29 && pl.dias <= 33, String(pl.dias));
   assert.match((await x.api('POST', '/plan/pagar', { uid: 'cli_dos', body: { tipo: 'anual' } })).error, /débito automático/);
   pl = (await x.api('POST', '/plan/cancelar', { uid: 'cli_dos' })).plan;
   assert.equal(pl.debito, false); assert.equal(pl.estado, 'activo');
+  for (const a of await simularDevolucionMP(x.bd, avisosMes.find(a => a.type === 'subscription_authorized_payment').id, 'charged_back')) await avisoMP(a);
+  assert.notEqual((await x.api('GET', '/plan', { uid: 'cli_dos' })).plan.estado, 'activo');
+  await x.bd.guardar('planesRed/cli_dos', { activoHasta: 0, preapproval: '', debito: '' });
+  r = await x.api('POST', '/plan/pagar', { uid: 'cli_dos', body: { tipo: 'mensual', email: 'pago.mp@correo.com' } });
+  await x.bd.guardar('demoMP/' + r.url.slice(8), { status: 'authorized' });
+  await avisoMP({ type: 'subscription_preapproval', id: r.url.slice(8) });
+  assert.notEqual((await x.api('GET', '/plan', { uid: 'cli_dos' })).plan.estado, 'activo', 'sin cortesía la segunda vez');
   await x.bd.guardar('perfilesPublicos/vdemolucia01', { estetica: { nombre: 'Lucía Calzados', colores: { principal: '#112233' } } });
   pl = (await x.api('GET', '/plan', { uid: 'ven_lucia' })).plan;
   assert.equal(pl.estado, 'gracia'); assert.equal(pl.dias, 30);
