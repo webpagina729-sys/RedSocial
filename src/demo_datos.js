@@ -149,9 +149,44 @@ function deliveryDemo(bd) {
   };
 }
 
+function mpDemo(bd) {
+  const nuevo = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const leer = async id => (await bd.leer('demoMP/' + id)) || (() => { throw Object.assign(new Error('No encontrado'), { status: 404 }); })();
+  return async (metodo, camino, datos) => {
+    let m;
+    if (metodo === 'POST' && camino === '/preapproval') { const id = nuevo('pre'); await bd.guardar('demoMP/' + id, { id, status: 'pending', ...datos }); return { id, status: 'pending', init_point: 'demo-mp:' + id }; }
+    if (metodo === 'POST' && camino === '/checkout/preferences') { const id = nuevo('pref'); await bd.guardar('demoMP/' + id, { id, ...datos }); return { id, init_point: 'demo-mp:' + id }; }
+    if (metodo === 'PUT' && (m = /^\/preapproval\/(.+)$/.exec(camino))) { await bd.guardar('demoMP/' + decodeURIComponent(m[1]), datos); return leer(decodeURIComponent(m[1])); }
+    if (metodo === 'GET' && (m = /^\/(?:preapproval|v1\/payments|authorized_payments)\/(.+)$/.exec(camino))) return leer(decodeURIComponent(m[1]));
+    throw Object.assign(new Error('No encontrado'), { status: 404 });
+  };
+}
+export async function simularPagoMP(bd, url, aprobar = true) {
+  const id = String(url).replace(/^demo-mp:/, ''), d = await bd.leer('demoMP/' + id);
+  if (!d) throw new Error('Pago de prueba no encontrado');
+  const nuevo = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  if (id.startsWith('pref')) {
+    const pid = nuevo('pay'), it = (d.items || [])[0] || {};
+    await bd.guardar('demoMP/' + pid, { id: pid, status: aprobar ? 'approved' : 'rejected', external_reference: d.external_reference, transaction_amount: it.unit_price || 0 });
+    return [{ type: 'payment', id: pid }];
+  }
+  if (!aprobar) return [];
+  await bd.guardar('demoMP/' + id, { status: 'authorized' });
+  const ap = nuevo('ap');
+  await bd.guardar('demoMP/' + ap, { id: ap, preapproval_id: id, status: 'processed', transaction_amount: (d.auto_recurring || {}).transaction_amount || 0, payment: { id: nuevo('pay'), status: 'approved' } });
+  return [{ type: 'subscription_preapproval', id }, { type: 'subscription_authorized_payment', id: ap }];
+}
+export async function firmarAvisoMP(secreto, dataId, requestId = 'req-demo') {
+  const ts = String(Math.floor(Date.now() / 1000)), man = `id:${dataId};request-id:${requestId};ts:${ts};`;
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(secreto), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const v1 = [...new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(man)))].map(b => b.toString(16).padStart(2, '0')).join('');
+  return { 'x-signature': `ts=${ts},v1=${v1}`, 'x-request-id': requestId };
+}
+
 export function dependenciasDemo(bd, env = {}) {
   return {
     delivery: deliveryDemo(bd),
+    mp: mpDemo(bd),
     bd, env: { DEMO: true, ...env },
     verificarToken: async t => (t.startsWith('demo:') ? { uid: t.slice(5), email: t.slice(5) + '@ejemplo.com' } : null),
     catalogoBase: async () => catalogo,
