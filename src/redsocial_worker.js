@@ -692,7 +692,7 @@ function crearApp(deps) {
       const l = []; for (const id of pub.ultimosMG.slice(0, 3)) { const x = await perfilPorId(id); if (x) l.push({ id: x.id, nombre: x.nombre, apellido: x.apellido || '', foto: x.foto || '' }); }
       if (l.length) salida.ultimosMG = l;
     }
-    { const col = autor && autor.estetica && autor.estetica.colores; if (col && Object.keys(col).length) salida.colores = col; }
+    { const col = autor && (await esteticaVisible(autor)).colores; if (col && Object.keys(col).length) salida.colores = col; }
     if (pub.tipo === 'venta') { salida.propios = (pub.propios || []).map(propioPublico); if (pub.servicio) salida.servicio = true; return salida; }
     if (pub.autorTipo !== 'vendedor') return salida;
     const [ctx, u] = await Promise.all([contexto(), usuarioRW(pub.uid)]);
@@ -832,6 +832,7 @@ function crearApp(deps) {
     respuesta_perfil: (n, x) => ['💬 Te respondieron', `${n} respondió tu comentario${x.texto ? `: «${limpio(x.texto, 60)}»` : ''}`],
     compartio_pub: (n, x) => ['🔁 Compartieron tu publicación', `${n} compartió tu publicación${x.titulo ? ` «${limpio(x.titulo, 60)}»` : ''}`],
     compartio_tienda: (n, x) => ['🔁 Compartieron tu tienda', `${n} compartió tu tienda${x.tiendaNombre ? ` «${limpio(x.tiendaNombre, 40)}»` : ''}`],
+    plan_prueba: n => ['🎉 Primera venta confirmada', `${n} confirmó que recibió su pedido. Ya podés activar tus 30 días gratis del Plan Pro.`],
     compra_presupuesto: (n, x) => ['🧾 Te mandaron un presupuesto', `${n} te pasó un presupuesto de ${pesosAR(x.monto)}. Entrá para aceptarlo.`],
     compra_turno: (n, x) => ['📅 Te propusieron un turno', `${n} te propone ${x.cuando}. Entrá para aceptarlo.`],
     compra_turno_manana: (n, x) => ['⏰ Recordatorio de tu turno', `Tenés turno con ${n} ${x.cuando}.`],
@@ -1365,7 +1366,7 @@ function crearApp(deps) {
     const [mg, sg] = await Promise.all([meGustaDePerfil(v, pf), datosDeSeguir(v, pf)]);
     const r = { perfil: tarjeta(pf, v.lugar), bloqueado: v.bloqueados.includes(pf.id), meGusta: mg, seguir: sg,
       favorito: !!(v.s && await bd.leer(`favoritosRed/${v.s.uid}_${pf.id}`)), comentarios: Math.max(0, num(pf.comentariosPerfil)),
-      colores: (pf.estetica && pf.estetica.colores) || null };
+      colores: (await esteticaVisible(pf)).colores || null };
     if (pf.tipo === 'vendedor') { const u = await usuarioRW(pf.uid), duena = !!(v.s && v.s.uid === pf.uid), oc = pf.tiendasOcultas || []; r.tiendas = (await tiendasDe(pf.uid, u)).filter(x => duena || !oc.includes(x.id)).map(x => { const pr = promoDe(u, x.id, x.id); return { ...x, oculta: oc.includes(x.id), promocion: pr ? (limpio(pr.nombre, 60) || 'Promoción') : null }; }); }
     return r;
   });
@@ -2009,11 +2010,12 @@ function crearApp(deps) {
       if (!h.combo) for (const x of h.productos || []) productos.push({ ...x, pub: pub.id, ref: `r:${x.cat}:${Number(x.id)}`, tienda: h.tienda });
       if (productos.length >= 200) break;
     }
-    const est = pf.estetica || {}, duena = !!(v.s && v.s.uid === pf.uid);
+    const duena = !!(v.s && v.s.uid === pf.uid), est = await esteticaVisible(pf), guardada = pf.estetica || {};
     let tiendas = [];
     if (pf.tipo === 'vendedor') { const u = await usuarioRW(pf.uid); tiendas = (await tiendasDe(pf.uid, u)).filter(x => x.activa && !(pf.tiendasOcultas || []).includes(x.id)); }
     const [mg, sg] = await Promise.all([meGustaDePerfil(v, pf), datosDeSeguir(v, pf)]);
-    return { productos: productos.slice(0, 200), perfil: tarjeta(pf, v.lugar), estetica: { nombre: est.nombre || '', colores: est.colores || null, portada: est.portada || '' }, tiendas, mio: duena, meGusta: mg, seguir: sg };
+    return { productos: productos.slice(0, 200), perfil: tarjeta(pf, v.lugar), estetica: { nombre: est.nombre || '', colores: est.colores || null, portada: est.portada || '' }, tiendas, mio: duena, meGusta: mg, seguir: sg,
+      ...(duena ? { esteticaGuardada: { nombre: guardada.nombre || '', colores: guardada.colores || null, portada: guardada.portada || '' }, plan: planPublico(await planDe(pf.uid)) } : {}) };
   });
 
   const idGuardado = (uid, pub, ref) => `guardadosRed/${uid}_${pub}_${ref.replace(/:/g, '-')}`;
@@ -2564,7 +2566,7 @@ function crearApp(deps) {
     if (m) {
       const pf = await perfilPorId(m[1]);
       if (!pf || (pf.tipo === 'cliente' && pf.activo === false)) return null;
-      const nombre = (pf.estetica && pf.estetica.nombre) || `Catálogo de ${`${pf.nombre || ''} ${pf.apellido || ''}`.trim()}`;
+      const nombre = (await esteticaVisible(pf)).nombre || `Catálogo de ${`${pf.nombre || ''} ${pf.apellido || ''}`.trim()}`;
       const tj = await tarjetaDe('cat_' + pf.id);
       return { titulo: nombre, descripcion: `Mirá todos los productos de ${pf.nombre || 'este vendedor'} en Wayshop y comprá directo.`, imagen: fotoAbsoluta(tj || pf.foto, origen), tarjeta: !!tj, url: origen + camino };
     }
@@ -2829,7 +2831,7 @@ function crearApp(deps) {
     const s = await sesion(req, false);
     if (!s) return { sinLeer: 0 };
     await revisarAprobadosRW(s.uid).catch(() => {});
-    await recordarTurnosSeguido();
+    await recordarTurnosSeguido(); await recordarPlanesSeguido();
     const l = (await bd.consultar('notificacionesRed', { donde: { uid: s.uid, leida: false }, limite: 99 })).map(d => d.datos);
     const g = (await bd.consultar('notificacionesRed', { donde: { uid: s.uid, globo: true }, limite: 30 })).sort((a, b) => num(b.datos.creadoEn) - num(a.datos.creadoEn) || (b.id > a.id ? 1 : -1));
     await precargar([], g.map(d => d.datos.de));
@@ -3016,7 +3018,7 @@ function crearApp(deps) {
       const x = await perfilPorId(id); if (!x) continue;
       const pubs = (await bd.consultar('publicaciones', { donde: { autorId: id }, limite: 300 })).map(d => d.datos).filter(z => z.estado === 'activa' && z.tipo === 'venta');
       const n = pubs.reduce((s, z) => s + (z.propios || []).length, 0);
-      if (n) opciones.push({ tipo: 'propios', perfil: id, nombre: (x.estetica && x.estetica.nombre) || 'Catálogo de productos propios', productos: n });
+      if (n) opciones.push({ tipo: 'propios', perfil: id, nombre: (await esteticaVisible(x)).nombre || 'Catálogo de productos propios', productos: n });
     }
     const vend = vin.vendedor && await perfilPorId(vin.vendedor);
     if (vend) {
@@ -3033,6 +3035,7 @@ function crearApp(deps) {
   ruta('PATCH', '/perfil/:id/estetica', async ({ req, p }) => {
     const v = await miembro(req), b = await cuerpo(req);
     if (!(await misPerfiles(v)).includes(p.id)) falla(403, 'Solo podés cambiar tu propio catálogo');
+    await planDe(v.s.uid);
     const c = b.colores && typeof b.colores === 'object' ? b.colores : null, colores = {};
     if (c) for (const k of ['principal', 'pagina', 'fondo', 'contorno', 'nombre', 'precio', 'boton']) if (HEX.test(c[k] || '')) colores[k] = c[k].toUpperCase();
     const previa = ((await perfilPorId(p.id)) || {}).estetica || {};
@@ -3150,6 +3153,150 @@ function crearApp(deps) {
     borrarEstad(v.s.uid);
     return { estado: 'aprobado' };
   });
+
+  const PLAN_MENSUAL = 7790, PLAN_ANUAL = 71880, PLAN_ANUAL_MES = 5990, PRUEBA_DIAS = 30, GRACIA_DIAS = 30;
+  const mesMas = t => { const d = new Date(t); d.setUTCMonth(d.getUTCMonth() + 1); return d.getTime(); };
+  const tieneEstetica = pf => { const e = pf && pf.estetica; return !!(e && (e.nombre || e.portada || (e.colores && Object.keys(e.colores).length))); };
+  async function planDe(uid) {
+    let p = await bd.leer('planesRed/' + uid);
+    if (p) return p;
+    const c = await bd.leer('usuarioswayshop/' + uid), vin = await vinculo(uid);
+    const pfs = (await Promise.all([c && c.perfilId, vin.vendedor].filter(Boolean).map(perfilPorId))).filter(Boolean);
+    const [cs, ps] = await Promise.all([bd.consultar('consultasRed', { donde: { vendedorUid: uid, estado: 'entregado' }, limite: 1 }), bd.consultar('pedidosRed', { donde: { vendedorUid: uid, entregaMarcadaPor: 'cliente' }, limite: 1 })]);
+    const ahora = Date.now();
+    p = { creadoEn: ahora, ...(pfs.some(tieneEstetica) ? { graciaHasta: ahora + GRACIA_DIAS * DIA, avisar: true } : {}), ...(cs.length || ps.length ? { primeraVenta: ahora } : {}) };
+    if (!(await bd.crear('planesRed/' + uid, p))) p = (await bd.leer('planesRed/' + uid)) || p;
+    return p;
+  }
+  function estadoPlan(p, ahora = Date.now()) {
+    if (num(p.activoHasta) > ahora) return 'activo';
+    if (num(p.pruebaHasta) > ahora) return 'prueba';
+    if (num(p.graciaHasta) > ahora) return 'gracia';
+    return p.activoHasta || p.pruebaHasta || p.graciaHasta ? 'vencido' : 'gratis';
+  }
+  const planPermite = uid => (uid ? memo.usar('plan:' + uid, 5 * MIN, async () => ['activo', 'prueba', 'gracia'].includes(estadoPlan(await planDe(uid)))) : Promise.resolve(false));
+  async function esteticaVisible(pf) { return pf && pf.estetica && (await planPermite(pf.uid)) ? pf.estetica : {}; }
+  function planPublico(p) {
+    const ahora = Date.now(), estado = estadoPlan(p, ahora);
+    const hasta = estado === 'activo' ? num(p.activoHasta) : estado === 'prueba' ? num(p.pruebaHasta) : estado === 'gracia' ? num(p.graciaHasta) : 0;
+    return { estado, hasta, dias: hasta ? Math.max(0, Math.ceil((hasta - ahora) / DIA)) : 0, tipo: estado === 'activo' ? p.tipo || '' : '', debito: !!(p.preapproval && p.debito === 'activo'),
+      prueba: { habilitada: !!p.primeraVenta, usada: !!p.pruebaHasta }, permite: ['activo', 'prueba', 'gracia'].includes(estado),
+      precios: { mensual: PLAN_MENSUAL, anual: PLAN_ANUAL, anualMes: PLAN_ANUAL_MES }, pagosListos: !!env.MP_ACCESS_TOKEN };
+  }
+  async function guardarPlan(uid, cambios) { await bd.guardar('planesRed/' + uid, { ...cambios, actualizado: Date.now() }); memo.borrar('plan:' + uid); }
+  ruta('GET', '/plan', async ({ req }) => { const v = await miembro(req); return { plan: planPublico(await planDe(v.s.uid)) }; });
+  ruta('POST', '/plan/prueba', async ({ req }) => {
+    const v = await miembro(req), p = await planDe(v.s.uid);
+    if (!p.primeraVenta) falla(409, 'Hacé tu primera venta en Wayshop y se habilitan tus 30 días gratis sin cargar tus datos de tarjeta');
+    if (p.pruebaHasta) falla(409, 'Ya usaste tus 30 días gratis');
+    await guardarPlan(v.s.uid, { pruebaHasta: Date.now() + PRUEBA_DIAS * DIA, avisar: true });
+    return { plan: planPublico(await planDe(v.s.uid)) };
+  });
+  ruta('POST', '/plan/pagar', async ({ req }) => {
+    const v = await miembro(req), b = await cuerpo(req), p = await planDe(v.s.uid);
+    if (!env.MP_ACCESS_TOKEN) falla(503, 'Los pagos todavía no están habilitados. Probá más tarde.');
+    if (!['mensual', 'anual'].includes(b.tipo)) falla(400, 'Elegí mensual o anual');
+    if (p.preapproval && p.debito === 'activo') falla(409, 'Ya tenés el débito automático mensual activo');
+    await limitar(v.s.uid, 'planPagar', 10);
+    const volver = `${DOMINIO_RED}/redsocial?plan=volvio#/panel`;
+    if (b.tipo === 'mensual') {
+      const email = String(b.email || v.s.email || '').trim().toLowerCase();
+      if (!/^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(email)) falla(400, 'Escribí el correo de tu cuenta de Mercado Pago', { campo: 'email' });
+      const r = await deps.mp('POST', '/preapproval', { reason: 'Wayshop Plan Pro mensual', external_reference: 'ws_mensual_' + v.s.uid, payer_email: email, back_url: volver, status: 'pending',
+        auto_recurring: { frequency: 1, frequency_type: 'months', transaction_amount: PLAN_MENSUAL, currency_id: 'ARS' } }).catch(errorMP);
+      await guardarPlan(v.s.uid, { preapproval: limpio(r.id, 80), debito: 'pendiente' });
+      await bd.guardar('pagosMPRed/pre_' + limpio(r.id, 80), { uid: v.s.uid, creadoEn: Date.now() });
+      return { url: r.init_point };
+    }
+    const r = await deps.mp('POST', '/checkout/preferences', { items: [{ id: 'plan_anual', title: 'Wayshop Plan Pro anual', quantity: 1, unit_price: PLAN_ANUAL, currency_id: 'ARS' }],
+      external_reference: 'ws_anual_' + v.s.uid, back_urls: { success: volver, pending: volver, failure: volver }, auto_return: 'approved',
+      notification_url: `${new URL(req.url).origin}/api/pagos/mp`, ...(v.s.email ? { payer: { email: v.s.email } } : {}) }).catch(errorMP);
+    return { url: r.init_point };
+  });
+  ruta('POST', '/plan/cancelar', async ({ req }) => {
+    const v = await miembro(req), p = await planDe(v.s.uid);
+    if (!p.preapproval || p.debito !== 'activo') falla(409, 'No tenés débito automático activo');
+    await deps.mp('PUT', '/preapproval/' + encodeURIComponent(p.preapproval), { status: 'cancelled' }).catch(errorMP);
+    await guardarPlan(v.s.uid, { debito: 'cancelado' });
+    return { plan: planPublico(await planDe(v.s.uid)) };
+  });
+  function errorMP(e) { console.warn('mercado pago:', e && e.message); falla(502, 'No pudimos conectar con Mercado Pago. Probá de nuevo en un rato.'); }
+  async function firmaMPOk(req, dataId) {
+    const sec = env.MP_WEBHOOK_SECRET || '', h = req.headers.get('x-signature') || '', rid = req.headers.get('x-request-id') || '';
+    if (!sec || !h) return false;
+    const partes = Object.fromEntries(h.split(',').map(x => x.trim().split('=').map(y => y.trim())));
+    if (!partes.ts || !partes.v1) return false;
+    const manifiesto = `${dataId ? `id:${dataId};` : ''}${rid ? `request-id:${rid};` : ''}ts:${partes.ts};`;
+    const clave = await crypto.subtle.importKey('raw', new TextEncoder().encode(sec), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const hex = [...new Uint8Array(await crypto.subtle.sign('HMAC', clave, new TextEncoder().encode(manifiesto)))].map(b => b.toString(16).padStart(2, '0')).join('');
+    let dif = hex.length ^ partes.v1.length; for (let i = 0; i < hex.length; i++) dif |= hex.charCodeAt(i) ^ (partes.v1.charCodeAt(i) || 0);
+    return dif === 0;
+  }
+  const uidDeReferencia = (ref, tipo) => { const m = new RegExp(`^ws_${tipo}_([\\w-]{1,128})$`).exec(String(ref || '')); return m ? m[1] : ''; };
+  ruta('POST', '/pagos/mp', async ({ req, q }) => {
+    const b = await cuerpo(req).catch(() => ({}));
+    const tipo = String(b.type || b.topic || q.get('type') || q.get('topic') || '');
+    let dataId = String(q.get('data.id') || (b.data && b.data.id) || q.get('id') || '');
+    if (/^[a-zA-Z0-9]+$/.test(dataId)) dataId = dataId.toLowerCase();
+    if (!dataId || !(await firmaMPOk(req, dataId))) falla(401, 'Firma inválida');
+    if (tipo === 'payment') {
+      const pago = await deps.mp('GET', '/v1/payments/' + encodeURIComponent(dataId));
+      const uid = uidDeReferencia(pago.external_reference, 'anual');
+      if (!uid || pago.status !== 'approved' || Math.round(num(pago.transaction_amount)) < PLAN_ANUAL) return { ok: true };
+      if (!(await bd.crear('pagosMPRed/pay_' + limpio(String(pago.id), 80), { uid, tipo: 'anual', monto: num(pago.transaction_amount), creadoEn: Date.now() }))) return { ok: true };
+      const p = await planDe(uid), desde = Math.max(Date.now(), num(p.activoHasta), num(p.pruebaHasta));
+      await guardarPlan(uid, { tipo: 'anual', activoHasta: desde + 365 * DIA, ultimoPago: Date.now(), avisar: true });
+      try { await empujar(uid, { titulo: '✅ Tu Plan Pro está activo', texto: 'Pagaste el año completo. Tu Estética ya se ve en tu catálogo.', enlace: '/redsocial#/panel', tag: 'ws-plan' }); } catch (_) {}
+      return { ok: true };
+    }
+    if (tipo === 'subscription_preapproval' || tipo === 'preapproval') {
+      const pre = await deps.mp('GET', '/preapproval/' + encodeURIComponent(dataId));
+      const uid = uidDeReferencia(pre.external_reference, 'mensual'); if (!uid) return { ok: true };
+      const p = await planDe(uid);
+      if (p.preapproval && p.preapproval !== String(pre.id)) return { ok: true };
+      if (pre.status === 'authorized') {
+        await guardarPlan(uid, { preapproval: String(pre.id), debito: 'activo', tipo: 'mensual', ...(num(p.activoHasta) > Date.now() ? {} : { activoHasta: Date.now() + 2 * DIA }) });
+        try { await empujar(uid, { titulo: '✅ Débito automático activado', texto: 'Tu Plan Pro mensual está activo. Tu Estética ya se ve en tu catálogo.', enlace: '/redsocial#/panel', tag: 'ws-plan' }); } catch (_) {}
+      } else if (['cancelled', 'paused'].includes(pre.status)) await guardarPlan(uid, { debito: pre.status === 'paused' ? 'pausado' : 'cancelado' });
+      return { ok: true };
+    }
+    if (tipo === 'subscription_authorized_payment' || tipo === 'authorized_payment') {
+      const ap = await deps.mp('GET', '/authorized_payments/' + encodeURIComponent(dataId));
+      const reg = await bd.leer('pagosMPRed/pre_' + limpio(String(ap.preapproval_id || ''), 80)); if (!reg) return { ok: true };
+      const aprobado = ap.payment && ap.payment.status === 'approved';
+      if (aprobado) {
+        if (!(await bd.crear('pagosMPRed/ap_' + limpio(String(ap.id), 80), { uid: reg.uid, tipo: 'mensual', monto: num(ap.transaction_amount), creadoEn: Date.now() }))) return { ok: true };
+        const p = await planDe(reg.uid), base = Math.max(Date.now(), num(p.activoHasta) - 2 * DIA > Date.now() ? num(p.activoHasta) : Date.now());
+        await guardarPlan(reg.uid, { tipo: 'mensual', debito: 'activo', activoHasta: mesMas(base) + DIA, ultimoPago: Date.now(), avisar: true });
+      } else if (['rejected', 'cancelled'].includes((ap.payment && ap.payment.status) || ap.status)) {
+        if (await bd.crear('pagosMPRed/apx_' + limpio(String(ap.id), 80), { uid: reg.uid, creadoEn: Date.now() }))
+          try { await empujar(reg.uid, { titulo: '⚠️ No pudimos cobrar tu Plan Pro', texto: 'Revisá la tarjeta en Mercado Pago para que tu Estética siga visible.', enlace: '/redsocial#/panel', tag: 'ws-plan' }); } catch (_) {}
+      }
+      return { ok: true };
+    }
+    return { ok: true };
+  });
+  async function primeraVenta(uid, clientePerfil) {
+    if (!uid) return;
+    const p = await planDe(uid);
+    if (p.primeraVenta) return;
+    await guardarPlan(uid, { primeraVenta: Date.now() });
+    await avisar(uid, clientePerfil, 'plan_prueba', {}, uid);
+  }
+  async function recordarPlanes() {
+    const ahora = Date.now(); let n = 0;
+    for (const d of await bd.consultar('planesRed', { donde: { avisar: true }, limite: 500 })) {
+      const p = d.datos, est = estadoPlan(p, ahora);
+      const hasta = est === 'prueba' ? num(p.pruebaHasta) : est === 'gracia' ? num(p.graciaHasta) : est === 'activo' && p.tipo === 'anual' ? num(p.activoHasta) : 0;
+      if (!hasta) { if (!['activo'].includes(est)) await bd.guardar('planesRed/' + d.id, { avisar: false }); continue; }
+      if (ahora < hasta - 3 * DIA) continue;
+      if (!(await bd.crear(`avisosRed/plan3_${d.id}_${hasta}`, { creadoEn: ahora }))) continue;
+      const que = est === 'prueba' ? 'tu prueba gratis' : est === 'gracia' ? 'tu período de gracia' : 'tu Plan Pro anual';
+      try { await empujar(d.id, { titulo: '⏳ Tu Plan Pro vence pronto', texto: `En ${Math.max(1, Math.ceil((hasta - ahora) / DIA))} días termina ${que}. Después tu catálogo vuelve a la estética original de Wayshop.`, enlace: '/redsocial#/panel', tag: 'ws-plan' }); n++; } catch (_) {}
+    }
+    return n;
+  }
+  const recordarPlanesSeguido = () => memo.usar('recPlanes', 60 * MIN, () => recordarPlanes().catch(e => { console.warn('plan:', e && e.message); return 0; }));
 
   const BASE_DELIVERY = env.URL_DELIVERY || 'https://enviosadomicilio.revendeways.shop';
   const fotoDelivery = f => (typeof f === 'string' && f.startsWith('/fotos/') ? BASE_DELIVERY + f : '');
@@ -3460,6 +3607,7 @@ function crearApp(deps) {
     if (p.accion === 'recibido') {
       await bd.guardar(`${col}/${m[2]}`, m[1] === 'w' ? { estado: 'entregado', entregadoEn: Date.now() } : { entregadoEn: Date.now(), entregaMarcadaPor: 'cliente' });
       if (vendPerfil) await Promise.all([sumarAfinidad(s.uid, vendPerfil, 4), avisar(d.vendedorUid, c.perfilId, 'compra_recibida', { compra: p.id, ...(d.servicio ? { servicio: true } : {}) })]);
+      await primeraVenta(d.vendedorUid, c.perfilId).catch(e => console.warn('plan, primera venta:', e && e.message));
       if (m[1] === 'w' && d.servicio && d.publicacion) { await bd.sumar('publicaciones/' + d.publicacion, { interacciones: 5 * Math.max(1, num(d.peso)) }); memo.borrar('recientes'); memo.borrar('datosVendedores'); memo.borrar('pub:' + d.publicacion); }
       borrarEstad(d.vendedorUid);
       return { estado: 'entregado' };
@@ -3534,7 +3682,7 @@ function crearApp(deps) {
       return { dias, desde, ventas, interacciones, topPubs, guardados, revende };
     });
   });
-  return { atender, vistaPrevia, recordarTurnos };
+  return { atender, vistaPrevia, recordarTurnos, recordarPlanes };
 }
 
 function bdMemoria(inicial = {}, alCambiar = datos => datos) {
@@ -3686,9 +3834,18 @@ function dependencias(env, catalogo) {
     if (!res.ok) throw Object.assign(new Error(d.error || 'Delivery Ways respondió ' + res.status), { status: res.status, datos: d });
     return d;
   };
+  const mp = async (metodo, camino, datos) => {
+    if (!env.MP_ACCESS_TOKEN) throw new Error('Mercado Pago no está configurado');
+    const res = await fetch('https://api.mercadopago.com' + camino, { method: metodo, signal: AbortSignal.timeout(12000),
+      headers: { Authorization: 'Bearer ' + env.MP_ACCESS_TOKEN, 'Content-Type': 'application/json', ...(metodo === 'POST' ? { 'X-Idempotency-Key': crypto.randomUUID() } : {}) },
+      ...(datos === undefined ? {} : { body: JSON.stringify(datos) }) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error((d && (d.message || d.error)) || 'Mercado Pago respondió ' + res.status), { status: res.status });
+    return d;
+  };
   const leer = async (w, c) => { const r = await llamar(w, c, credencial); if (!r.ok) throw new Error(`${w}${c} respondió ${r.status}`); return r.json(); };
   return {
-    env, bd: bdFirestore(env), verificarToken: verificadorFirebase(env), delivery,
+    env, bd: bdFirestore(env), verificarToken: verificadorFirebase(env), delivery, mp,
     async catalogoBase() {
       const total = c => Object.values(c || {}).reduce((n, l) => n + (Array.isArray(l) ? l.length : 0), 0);
       const COPIA = 'sistema/catalogo-base.json';
@@ -3801,7 +3958,7 @@ export default {
     if (url.pathname === '/api/salud') {
       const firebase = cuentaOk && !!env.FIREBASE_PROJECT_ID && !env.FIREBASE_PROJECT_ID.startsWith('COPIAR');
       let productos = 0; try { productos = Object.values(await dependencias(env, catalogo).catalogoBase()).reduce((n, l) => n + l.length, 0); } catch (_) {}
-      return Response.json({ ok: firebase && !!env.FOTOS && !!env.CLAVE_RED_SOCIAL && productos > 0, servicio: 'red-social', configuracion: { firebase, fotos: !!env.FOTOS, claveRedSocial: !!env.CLAVE_RED_SOCIAL, claveModeracion: !!env.PANEL_ADMIN_KEY, avisosCelular: !!(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY), delivery: !!env.CLAVE_DELIVERY, clavePrecios: !!env.CLAVE_PRECIOS, productosEnCatalogo: productos, paginas: !!env.ASSETS } }, { headers: { 'Cache-Control': 'no-store' } });
+      return Response.json({ ok: firebase && !!env.FOTOS && !!env.CLAVE_RED_SOCIAL && productos > 0, servicio: 'red-social', configuracion: { firebase, fotos: !!env.FOTOS, claveRedSocial: !!env.CLAVE_RED_SOCIAL, claveModeracion: !!env.PANEL_ADMIN_KEY, avisosCelular: !!(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY), delivery: !!env.CLAVE_DELIVERY, pagos: !!(env.MP_ACCESS_TOKEN && env.MP_WEBHOOK_SECRET), clavePrecios: !!env.CLAVE_PRECIOS, productosEnCatalogo: productos, paginas: !!env.ASSETS } }, { headers: { 'Cache-Control': 'no-store' } });
     }
     if (!cuentaOk || !env.FIREBASE_PROJECT_ID || env.FIREBASE_PROJECT_ID.startsWith('COPIAR')) return Response.json({ ok: false, error: 'Falta configurar la conexión con Firebase' }, { status: 503 });
     app = app || crearApp(dependencias(env, catalogo));
@@ -3812,6 +3969,7 @@ export default {
     if (!cuentaOk || !env.FIREBASE_PROJECT_ID || env.FIREBASE_PROJECT_ID.startsWith('COPIAR')) return;
     app = app || crearApp(dependencias(env, catalogo));
     ctx.waitUntil(app.recordarTurnos().catch(e => console.warn('recordatorios:', e && e.message)));
+    ctx.waitUntil(app.recordarPlanes().catch(e => console.warn('plan:', e && e.message)));
   },
   _interno: { crearApp, bdMemoria, bdFirestore, dependencias, etiquetasVista, paginaCompartida, whatsappAR, precioVenta, opcionesDe, tokens, parecidas, categoriaDePalabra, configEnlaceRW, enlaceActualizarCombo },
 };
